@@ -4,19 +4,22 @@ import com.example.data.local.AppointmentEntity
 import com.example.data.local.AppointmentStatus
 import com.example.data.local.ClientEntity
 import com.example.data.local.PaymentEntity
+import com.example.data.local.PaymentMethod
 import com.example.data.local.PaymentStatus
 import com.example.data.local.RozetDao
 import com.example.data.local.RozetDatabase
+import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.util.PersianFormatters
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import java.util.UUID
 
 data class AppointmentWithClient(
     val appointment: AppointmentEntity,
     val client: ClientEntity,
     val priorVisitCount: Int,
-    val lastVisitLabel: String?
+    val lastSameServiceVisit: VisitEntity?
 )
 
 data class ClientSummary(
@@ -26,7 +29,8 @@ data class ClientSummary(
     val totalSpent: Long,
     val unpaidBalance: Long,
     val lastVisitDateLabel: String?,
-    val latestPhotoRef: String?
+    val latestPhotoRef: String?,
+    val serviceCategories: Set<String>
 )
 
 data class ClientDetail(
@@ -39,12 +43,53 @@ data class ClientDetail(
 ) {
     val galleryItems: List<VisitEntity>
         get() = visits.filter { !it.photoRef.isNullOrBlank() }
+
+    val latestNailVisit: VisitEntity?
+        get() = visits.firstOrNull { it.isCompleted && it.serviceCategory == ServiceCategory.NAIL }
+
+    val latestHairColorVisit: VisitEntity?
+        get() = visits.firstOrNull { it.isCompleted && it.serviceCategory == ServiceCategory.HAIR_COLOR }
+
+    fun latestCompletedVisitFor(category: String): VisitEntity? =
+        visits.firstOrNull { it.isCompleted && it.serviceCategory == category }
+
+    fun activeAppointmentForToday(todayKey: String): AppointmentEntity? =
+        appointments.firstOrNull {
+            it.dateKey == todayKey &&
+                (it.status == AppointmentStatus.IN_PROGRESS || it.status == AppointmentStatus.SCHEDULED)
+        }
 }
 
 data class PaymentWithClient(
     val payment: PaymentEntity,
     val clientName: String,
     val clientPhotoRef: String?
+)
+
+data class PendingDepositItem(
+    val appointment: AppointmentEntity,
+    val clientName: String
+)
+
+data class FreshVisitSubmission(
+    val submissionKey: String = UUID.randomUUID().toString(),
+    val clientId: Long,
+    val appointmentId: Long? = null,
+    val serviceCategory: String = ServiceCategory.NAIL,
+    val serviceTitle: String,
+    val generalNote: String = "",
+    val nailShape: String = "",
+    val nailBaseMaterial: String = "",
+    val nailDesignCode: String = "",
+    val hairColorFormula: String = "",
+    val hairOxidantRatio: String = "",
+    val hairProcessingMinutes: String = "",
+    val hairCareNote: String = "",
+    val photoRef: String? = null,
+    val totalPrice: Long,
+    val paidToday: Long,
+    val paymentMethod: String = PaymentMethod.CARD_POS,
+    val paymentNote: String = ""
 )
 
 class RozetRepository(private val dao: RozetDao) {
@@ -71,7 +116,8 @@ class RozetRepository(private val dao: RozetDao) {
                 totalSpent = clientVisits.sumOf { it.paidAmount },
                 unpaidBalance = clientVisits.sumOf { (it.totalPrice - it.paidAmount).coerceAtLeast(0L) },
                 lastVisitDateLabel = clientVisits.firstOrNull()?.jalaliDateLabel,
-                latestPhotoRef = latestWithPhoto
+                latestPhotoRef = latestWithPhoto,
+                serviceCategories = clientVisits.map { it.serviceCategory }.toSet()
             )
         }
     }
@@ -86,11 +132,14 @@ class RozetRepository(private val dao: RozetDao) {
         appointments.mapNotNull { appt ->
             val client = clientMap[appt.clientId] ?: return@mapNotNull null
             val clientVisits = visitsByClient[client.id].orEmpty()
+            val lastSameService = clientVisits.firstOrNull {
+                it.isCompleted && it.serviceCategory == appt.serviceCategory
+            }
             AppointmentWithClient(
                 appointment = appt,
                 client = client,
                 priorVisitCount = clientVisits.size,
-                lastVisitLabel = clientVisits.firstOrNull()?.jalaliDateLabel
+                lastSameServiceVisit = lastSameService
             )
         }
     }
@@ -116,7 +165,31 @@ class RozetRepository(private val dao: RozetDao) {
         }
     }
 
+    fun observeLatestCompletedVisitForService(
+        clientId: Long,
+        serviceCategory: String
+    ): Flow<VisitEntity?> = dao.observeLatestCompletedVisitForService(clientId, serviceCategory)
+
     val allVisits: Flow<List<VisitEntity>> = dao.observeAllVisits()
+
+    val allAppointments: Flow<List<AppointmentEntity>> = dao.observeAllAppointments()
+
+    val pendingDeposits: Flow<List<PendingDepositItem>> = combine(
+        dao.observeAllAppointments(),
+        dao.observeClients()
+    ) { appointments, clients ->
+        val clientMap = clients.associateBy { it.id }
+        appointments
+            .filter {
+                it.depositAmount > 0L &&
+                    it.depositAppliedVisitId == null &&
+                    it.status != AppointmentStatus.CANCELED
+            }
+            .mapNotNull { appt ->
+                val client = clientMap[appt.clientId] ?: return@mapNotNull null
+                PendingDepositItem(appointment = appt, clientName = client.fullName)
+            }
+    }
 
     val paymentsWithClients: Flow<List<PaymentWithClient>> = combine(
         dao.observeAllPayments(),
@@ -133,39 +206,58 @@ class RozetRepository(private val dao: RozetDao) {
         }
     }
 
-    suspend fun recordVisitAndPayment(
-        clientId: Long,
-        appointmentId: Long?,
-        serviceTitle: String,
-        nailFormulaNote: String,
-        photoRef: String?,
-        totalPrice: Long,
-        paidAmount: Long,
-        paymentMethod: String,
-        paymentNote: String
-    ): Long {
+    suspend fun recordVisitAndPayment(submission: FreshVisitSubmission): Long {
         val now = System.currentTimeMillis()
         val jalali = PersianFormatters.jalaliDateWithYear(0)
         val todayKey = PersianFormatters.todayDateKey()
-        val clampedPaid = paidAmount.coerceIn(0L, totalPrice.coerceAtLeast(0L))
-        val status = PaymentStatus.compute(totalPrice, clampedPaid)
+        val sanitizedTotal = submission.totalPrice.coerceAtLeast(0L)
+        val sanitizedPaidToday = submission.paidToday.coerceAtLeast(0L)
+
+        val compiledSummaryNote = submission.generalNote.trim().ifBlank {
+            if (submission.serviceCategory == ServiceCategory.HAIR_COLOR) {
+                listOf(
+                    submission.hairColorFormula,
+                    submission.hairOxidantRatio,
+                    submission.hairProcessingMinutes,
+                    submission.hairCareNote
+                ).filter { it.isNotBlank() }.joinToString(" • ")
+            } else {
+                listOf(
+                    submission.nailShape,
+                    submission.nailBaseMaterial,
+                    submission.nailDesignCode
+                ).filter { it.isNotBlank() }.joinToString(" • ")
+            }
+        }
+
         return dao.recordVisitAndPayment(
             visit = VisitEntity(
-                clientId = clientId,
-                appointmentId = appointmentId,
+                clientId = submission.clientId,
+                appointmentId = submission.appointmentId,
                 visitDateTimestamp = now,
                 jalaliDateLabel = jalali,
-                serviceTitle = serviceTitle.trim(),
-                nailFormulaNote = nailFormulaNote.trim(),
-                photoRef = photoRef,
-                totalPrice = totalPrice,
-                paidAmount = clampedPaid,
-                paymentMethod = paymentMethod,
-                paymentStatus = status,
+                serviceCategory = submission.serviceCategory,
+                serviceTitle = submission.serviceTitle.trim(),
+                nailFormulaNote = compiledSummaryNote,
+                nailShape = submission.nailShape.trim(),
+                nailBaseMaterial = submission.nailBaseMaterial.trim(),
+                nailDesignCode = submission.nailDesignCode.trim(),
+                hairColorFormula = submission.hairColorFormula.trim(),
+                hairOxidantRatio = submission.hairOxidantRatio.trim(),
+                hairProcessingMinutes = submission.hairProcessingMinutes.trim(),
+                hairCareNote = submission.hairCareNote.trim(),
+                photoRef = submission.photoRef,
+                totalPrice = sanitizedTotal,
+                paidAmount = sanitizedPaidToday,
+                paymentMethod = submission.paymentMethod,
+                paymentStatus = PaymentStatus.compute(sanitizedTotal, sanitizedPaidToday),
+                clientSubmissionKey = submission.submissionKey,
+                isCompleted = true,
                 createdAt = now
             ),
+            paidToday = sanitizedPaidToday,
             dateKey = todayKey,
-            paymentNote = paymentNote.trim()
+            paymentNote = submission.paymentNote.trim()
         )
     }
 
@@ -174,8 +266,11 @@ class RozetRepository(private val dao: RozetDao) {
         dateKey: String,
         jalaliDateLabel: String,
         timeSlot: String,
+        serviceCategory: String,
         serviceTitle: String,
         estimatedPrice: Long,
+        depositAmount: Long,
+        depositMethod: String,
         note: String
     ): Long {
         return dao.insertAppointment(
@@ -184,8 +279,11 @@ class RozetRepository(private val dao: RozetDao) {
                 dateKey = dateKey,
                 jalaliDateLabel = jalaliDateLabel,
                 timeSlot = timeSlot,
+                serviceCategory = serviceCategory,
                 serviceTitle = serviceTitle.trim(),
                 estimatedPrice = estimatedPrice,
+                depositAmount = depositAmount.coerceAtLeast(0L),
+                depositMethod = depositMethod,
                 note = note.trim(),
                 status = AppointmentStatus.SCHEDULED
             )
@@ -202,17 +300,19 @@ class RozetRepository(private val dao: RozetDao) {
         preferredStyle: String,
         nailShape: String,
         formulaNotes: String,
+        hairFormulaNotes: String,
         allergyNote: String,
         isVip: Boolean,
-        coverPhotoRef: String?
+        coverPhotoRef: String? = null
     ): Long {
         return dao.insertClient(
             ClientEntity(
                 fullName = fullName.trim(),
                 phone = PersianFormatters.toPersianDigits(phone.trim()),
-                preferredStyle = preferredStyle.trim().ifEmpty { "ژلیش و مانیکور" },
-                nailShape = nailShape.trim().ifEmpty { "بادامی" },
+                preferredStyle = preferredStyle.trim().ifEmpty { "ترمیم ناخن و رنگ مو" },
+                nailShape = nailShape.trim().ifEmpty { "بادامی متوسط" },
                 formulaNotes = formulaNotes.trim(),
+                hairFormulaNotes = hairFormulaNotes.trim(),
                 allergyNote = allergyNote.trim(),
                 isVip = isVip,
                 coverPhotoRef = coverPhotoRef

@@ -3,13 +3,17 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.AppointmentEntity
 import com.example.data.local.AppointmentStatus
 import com.example.data.local.ClientEntity
+import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.data.repository.AppointmentWithClient
 import com.example.data.repository.ClientDetail
 import com.example.data.repository.ClientSummary
+import com.example.data.repository.FreshVisitSubmission
 import com.example.data.repository.PaymentWithClient
+import com.example.data.repository.PendingDepositItem
 import com.example.data.repository.RozetRepository
 import com.example.ui.components.StudioTab
 import com.example.util.PersianFormatters
@@ -22,6 +26,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 enum class ScheduleFilter(val label: String) {
     ALL("همه"),
@@ -35,20 +40,20 @@ enum class ClientFilter(val label: String) {
     UNPAID("مانده‌دار")
 }
 
+/**
+ * Full-screen choreographed workspace state for "Fresh Sheet, Prior Reference".
+ */
+data class FreshVisitWorkspace(
+    val submissionKey: String = UUID.randomUUID().toString(),
+    val initialClientId: Long? = null,
+    val linkedAppointment: AppointmentEntity? = null,
+    val initialServiceCategory: String = ServiceCategory.NAIL,
+    val startedFromPriorSession: Boolean = false
+)
+
 sealed interface StudioSheet {
     data object None : StudioSheet
-    data class RecordVisit(
-        val preselectedClientId: Long? = null,
-        val appointmentId: Long? = null,
-        val prefilledService: String = "",
-        val prefilledPrice: Long = 0L,
-        val prefilledFormulaNote: String = ""
-    ) : StudioSheet
-
-    data class NewAppointment(
-        val preselectedClientId: Long? = null
-    ) : StudioSheet
-
+    data class NewAppointment(val preselectedClientId: Long? = null) : StudioSheet
     data object NewClient : StudioSheet
 }
 
@@ -81,6 +86,12 @@ class RozetViewModel(
     private val _selectedClientId = MutableStateFlow<Long?>(null)
     val selectedClientId: StateFlow<Long?> = _selectedClientId.asStateFlow()
 
+    private val _freshVisitWorkspace = MutableStateFlow<FreshVisitWorkspace?>(null)
+    val freshVisitWorkspace: StateFlow<FreshVisitWorkspace?> = _freshVisitWorkspace.asStateFlow()
+
+    private val _isSubmittingVisit = MutableStateFlow(false)
+    val isSubmittingVisit: StateFlow<Boolean> = _isSubmittingVisit.asStateFlow()
+
     private val _activeSheet = MutableStateFlow<StudioSheet>(StudioSheet.None)
     val activeSheet: StateFlow<StudioSheet> = _activeSheet.asStateFlow()
 
@@ -89,6 +100,9 @@ class RozetViewModel(
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    // In-flight single-submission lock by key
+    private val activeSubmissionKeys = mutableSetOf<String>()
 
     val allClients: StateFlow<List<ClientEntity>> = repository.allClients
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -109,6 +123,12 @@ class RozetViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val allVisits: StateFlow<List<VisitEntity>> = repository.allVisits
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allAppointments: StateFlow<List<AppointmentEntity>> = repository.allAppointments
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val pendingDeposits: StateFlow<List<PendingDepositItem>> = repository.pendingDeposits
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val paymentsWithClients: StateFlow<List<PaymentWithClient>> = repository.paymentsWithClients
@@ -163,21 +183,30 @@ class RozetViewModel(
         _selectedClientId.value = null
     }
 
-    fun openRecordVisitSheet(
+    /**
+     * Opens the choreographed "Fresh Sheet, Prior Reference" workspace.
+     * Note: Price, payment, and new photo ALWAYS start blank — never auto-populated!
+     */
+    fun openFreshVisitWorkspace(
         clientId: Long? = null,
-        appointmentId: Long? = null,
-        serviceTitle: String = "",
-        estimatedPrice: Long = 0L,
-        formulaNote: String = ""
+        linkedAppointment: AppointmentEntity? = null,
+        serviceCategory: String = linkedAppointment?.serviceCategory ?: ServiceCategory.NAIL,
+        startedFromPriorSession: Boolean = false
     ) {
         _isQuickMenuOpen.value = false
-        _activeSheet.value = StudioSheet.RecordVisit(
-            preselectedClientId = clientId,
-            appointmentId = appointmentId,
-            prefilledService = serviceTitle,
-            prefilledPrice = estimatedPrice,
-            prefilledFormulaNote = formulaNote
+        _freshVisitWorkspace.value = FreshVisitWorkspace(
+            submissionKey = UUID.randomUUID().toString(),
+            initialClientId = clientId ?: linkedAppointment?.clientId,
+            linkedAppointment = linkedAppointment,
+            initialServiceCategory = serviceCategory,
+            startedFromPriorSession = startedFromPriorSession
         )
+    }
+
+    fun closeFreshVisitWorkspace() {
+        if (!_isSubmittingVisit.value) {
+            _freshVisitWorkspace.value = null
+        }
     }
 
     fun openNewAppointmentSheet(clientId: Long? = null) {
@@ -213,35 +242,24 @@ class RozetViewModel(
         }
     }
 
-    fun saveVisitAndPayment(
-        clientId: Long,
-        appointmentId: Long?,
-        serviceTitle: String,
-        nailFormulaNote: String,
-        photoRef: String?,
-        totalPrice: Long,
-        paidAmount: Long,
-        paymentMethod: String,
-        paymentNote: String,
-        openProfileAfterSave: Boolean = true
-    ) {
+    fun submitFreshVisit(submission: FreshVisitSubmission) {
+        if (_isSubmittingVisit.value) return
+        synchronized(activeSubmissionKeys) {
+            if (!activeSubmissionKeys.add(submission.submissionKey)) return
+        }
+        _isSubmittingVisit.value = true
         viewModelScope.launch {
-            repository.recordVisitAndPayment(
-                clientId = clientId,
-                appointmentId = appointmentId,
-                serviceTitle = serviceTitle,
-                nailFormulaNote = nailFormulaNote,
-                photoRef = photoRef,
-                totalPrice = totalPrice,
-                paidAmount = paidAmount,
-                paymentMethod = paymentMethod,
-                paymentNote = paymentNote
-            )
-            _activeSheet.value = StudioSheet.None
-            if (openProfileAfterSave) {
-                _selectedClientId.value = clientId
+            try {
+                repository.recordVisitAndPayment(submission)
+                _freshVisitWorkspace.value = null
+                _selectedClientId.value = submission.clientId
+                _snackbarMessage.value = "برگهٔ تازه بدون تغییر در سوابق قبلی ثبت شد ✨"
+            } finally {
+                _isSubmittingVisit.value = false
+                synchronized(activeSubmissionKeys) {
+                    activeSubmissionKeys.remove(submission.submissionKey)
+                }
             }
-            _snackbarMessage.value = "مراجعه جدید با حفظ کامل سوابق قبلی ثبت شد ✨"
         }
     }
 
@@ -249,8 +267,11 @@ class RozetViewModel(
         clientId: Long,
         dayOffset: Int,
         timeSlot: String,
+        serviceCategory: String,
         serviceTitle: String,
         estimatedPrice: Long,
+        depositAmount: Long,
+        depositMethod: String,
         note: String
     ) {
         viewModelScope.launch {
@@ -261,13 +282,20 @@ class RozetViewModel(
                 dateKey = dateKey,
                 jalaliDateLabel = jalali,
                 timeSlot = timeSlot,
+                serviceCategory = serviceCategory,
                 serviceTitle = serviceTitle,
                 estimatedPrice = estimatedPrice,
+                depositAmount = depositAmount,
+                depositMethod = depositMethod,
                 note = note
             )
             _activeSheet.value = StudioSheet.None
             _selectedDayOffset.value = dayOffset
-            _snackbarMessage.value = "نوبت جدید در برنامه ثبت شد"
+            _snackbarMessage.value = if (depositAmount > 0L) {
+                "نوبت جدید با بیعانهٔ ${PersianFormatters.formatToman(depositAmount)} ثبت شد"
+            } else {
+                "نوبت جدید در برنامه ثبت شد"
+            }
         }
     }
 
@@ -277,9 +305,9 @@ class RozetViewModel(
         preferredStyle: String,
         nailShape: String,
         formulaNotes: String,
+        hairFormulaNotes: String,
         allergyNote: String,
-        isVip: Boolean,
-        coverPhotoRef: String?
+        isVip: Boolean
     ) {
         viewModelScope.launch {
             val newId = repository.addClient(
@@ -288,9 +316,10 @@ class RozetViewModel(
                 preferredStyle = preferredStyle,
                 nailShape = nailShape,
                 formulaNotes = formulaNotes,
+                hairFormulaNotes = hairFormulaNotes,
                 allergyNote = allergyNote,
                 isVip = isVip,
-                coverPhotoRef = coverPhotoRef
+                coverPhotoRef = null
             )
             _activeSheet.value = StudioSheet.None
             _selectedClientId.value = newId

@@ -48,10 +48,10 @@ import com.example.ui.components.StudioTab
 import com.example.ui.screens.ClientProfileScreen
 import com.example.ui.screens.ClientsDirectoryScreen
 import com.example.ui.screens.FinanceLedgerScreen
+import com.example.ui.screens.FreshVisitStudioCanvas
 import com.example.ui.screens.TodayScheduleScreen
 import com.example.ui.sheets.NewAppointmentBottomSheet
 import com.example.ui.sheets.NewClientBottomSheet
-import com.example.ui.sheets.RecordVisitBottomSheet
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RozetTheme
 import com.example.ui.theme.VelvetDockBg
@@ -97,8 +97,12 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     val allClients by viewModel.allClients.collectAsStateWithLifecycle()
     val clientSummaries by viewModel.clientSummaries.collectAsStateWithLifecycle()
     val appointments by viewModel.selectedDayAppointments.collectAsStateWithLifecycle()
+    val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
     val selectedClientDetail by viewModel.selectedClientDetail.collectAsStateWithLifecycle()
+    val freshVisitWorkspace by viewModel.freshVisitWorkspace.collectAsStateWithLifecycle()
+    val isSubmittingVisit by viewModel.isSubmittingVisit.collectAsStateWithLifecycle()
     val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
+    val pendingDeposits by viewModel.pendingDeposits.collectAsStateWithLifecycle()
     val paymentsWithClients by viewModel.paymentsWithClients.collectAsStateWithLifecycle()
     val activeSheet by viewModel.activeSheet.collectAsStateWithLifecycle()
     val lightboxPhoto by viewModel.lightboxPhoto.collectAsStateWithLifecycle()
@@ -133,13 +137,12 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                     onSelectDayOffset = viewModel::selectDayOffset,
                     onSelectFilter = viewModel::selectScheduleFilter,
                     onOpenClientProfile = viewModel::openClientProfile,
-                    onRecordVisitFromAppointment = { item ->
-                        viewModel.openRecordVisitSheet(
+                    onStartFreshVisitFromAppointment = { item ->
+                        viewModel.openFreshVisitWorkspace(
                             clientId = item.client.id,
-                            appointmentId = item.appointment.id,
-                            serviceTitle = item.appointment.serviceTitle,
-                            estimatedPrice = item.appointment.estimatedPrice,
-                            formulaNote = item.client.formulaNotes
+                            linkedAppointment = item.appointment,
+                            serviceCategory = item.appointment.serviceCategory,
+                            startedFromPriorSession = item.lastSameServiceVisit != null
                         )
                     },
                     onStartAppointment = viewModel::markAppointmentInProgress,
@@ -159,6 +162,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
 
                 StudioTab.FINANCE -> FinanceLedgerScreen(
                     payments = paymentsWithClients,
+                    pendingDeposits = pendingDeposits,
                     allVisits = allVisits,
                     selectedMethodFilter = financeMethodFilter,
                     onSelectMethodFilter = viewModel::selectFinanceMethodFilter,
@@ -169,7 +173,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
 
         // Signature Floating Morphing Bottom Bar + Anchored Blooming Action Menu
         AnimatedVisibility(
-            visible = selectedClientDetail == null,
+            visible = selectedClientDetail == null && freshVisitWorkspace == null,
             enter = slideInVertically(
                 animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
                 initialOffsetY = { it / 2 }
@@ -185,13 +189,13 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                 onSelectTab = viewModel::selectTab,
                 onToggleMenu = viewModel::toggleQuickMenu,
                 onDismissMenu = viewModel::dismissQuickMenu,
-                onRecordVisit = { viewModel.openRecordVisitSheet() },
+                onRecordVisit = { viewModel.openFreshVisitWorkspace() },
                 onNewAppointment = { viewModel.openNewAppointmentSheet() },
                 onNewClient = { viewModel.openNewClientSheet() }
             )
         }
 
-        // Full Client Profile Overlay with smooth spring entrance
+        // Shared Client Profile Overlay
         AnimatedVisibility(
             visible = selectedClientDetail != null,
             enter = slideInVertically(
@@ -207,10 +211,12 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                 ClientProfileScreen(
                     detail = detail,
                     onBack = viewModel::closeClientProfile,
-                    onRecordNewVisit = {
-                        viewModel.openRecordVisitSheet(
+                    onStartFromPriorSession = { category, linkedAppt ->
+                        viewModel.openFreshVisitWorkspace(
                             clientId = detail.client.id,
-                            formulaNote = detail.client.formulaNotes
+                            linkedAppointment = linkedAppt,
+                            serviceCategory = category,
+                            startedFromPriorSession = detail.latestCompletedVisitFor(category) != null
                         )
                     },
                     onBookNewAppointment = {
@@ -228,7 +234,33 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
             }
         }
 
-        // Top editorial confirmation toast/snackbar
+        // Signature Choreographed Workspace: "برگهٔ تازه، مرجع قبلی"
+        AnimatedVisibility(
+            visible = freshVisitWorkspace != null,
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+                initialOffsetY = { it / 5 }
+            ) + fadeIn(tween(200)),
+            exit = slideOutVertically(
+                animationSpec = tween(200),
+                targetOffsetY = { it / 5 }
+            ) + fadeOut(tween(150))
+        ) {
+            freshVisitWorkspace?.let { workspace ->
+                FreshVisitStudioCanvas(
+                    workspace = workspace,
+                    clients = allClients,
+                    allVisits = allVisits,
+                    allAppointments = allAppointments,
+                    isSubmitting = isSubmittingVisit,
+                    onDismiss = viewModel::closeFreshVisitWorkspace,
+                    onOpenPhotoLightbox = viewModel::openPhotoLightbox,
+                    onSubmit = viewModel::submitFreshVisit
+                )
+            }
+        }
+
+        // Editorial top confirmation toast
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
@@ -250,33 +282,9 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         }
     }
 
-    // Active Bottom Sheets
+    // Secondary Sheets (New Appointment & New Client)
     when (val sheet = activeSheet) {
         StudioSheet.None -> Unit
-        is StudioSheet.RecordVisit -> RecordVisitBottomSheet(
-            clients = allClients,
-            preselectedClientId = sheet.preselectedClientId,
-            appointmentId = sheet.appointmentId,
-            prefilledService = sheet.prefilledService,
-            prefilledPrice = sheet.prefilledPrice,
-            prefilledFormulaNote = sheet.prefilledFormulaNote,
-            onDismiss = viewModel::dismissSheet,
-            onSave = { clientId, apptId, service, formula, photo, total, paid, method, note ->
-                viewModel.saveVisitAndPayment(
-                    clientId = clientId,
-                    appointmentId = apptId,
-                    serviceTitle = service,
-                    nailFormulaNote = formula,
-                    photoRef = photo,
-                    totalPrice = total,
-                    paidAmount = paid,
-                    paymentMethod = method,
-                    paymentNote = note,
-                    openProfileAfterSave = true
-                )
-            }
-        )
-
         is StudioSheet.NewAppointment -> NewAppointmentBottomSheet(
             clients = allClients,
             preselectedClientId = sheet.preselectedClientId,
@@ -290,7 +298,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         )
     }
 
-    // Full-screen Nail Lookbook Lightbox
+    // Full-screen Lookbook / Reference Photo Lightbox
     lightboxPhoto?.let { (visit, clientName) ->
         FullScreenPhotoLightbox(
             visit = visit,

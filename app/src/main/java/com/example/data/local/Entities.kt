@@ -4,6 +4,17 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.UUID
+
+object ServiceCategory {
+    const val NAIL = "NAIL"
+    const val HAIR_COLOR = "HAIR_COLOR"
+
+    fun label(category: String): String = when (category) {
+        HAIR_COLOR -> "رنگ مو"
+        else -> "ترمیم ناخن"
+    }
+}
 
 object AppointmentStatus {
     const val SCHEDULED = "SCHEDULED"
@@ -31,7 +42,8 @@ object PaymentStatus {
     const val UNPAID = "UNPAID"
 
     fun compute(total: Long, paid: Long): String = when {
-        total <= 0L || paid >= total -> PAID
+        total <= 0L -> PAID
+        paid >= total -> PAID
         paid > 0L -> PARTIAL
         else -> UNPAID
     }
@@ -45,6 +57,7 @@ data class ClientEntity(
     val preferredStyle: String,
     val nailShape: String,
     val formulaNotes: String,
+    val hairFormulaNotes: String = "",
     val allergyNote: String = "",
     val isVip: Boolean = false,
     val coverPhotoRef: String? = null,
@@ -69,8 +82,12 @@ data class AppointmentEntity(
     val dateKey: String,
     val jalaliDateLabel: String,
     val timeSlot: String,
+    val serviceCategory: String = ServiceCategory.NAIL,
     val serviceTitle: String,
     val estimatedPrice: Long,
+    val depositAmount: Long = 0L,
+    val depositMethod: String = PaymentMethod.CARD_TRANSFER,
+    val depositAppliedVisitId: Long? = null,
     val note: String = "",
     val status: String = AppointmentStatus.SCHEDULED,
     val linkedVisitId: Long? = null,
@@ -78,8 +95,8 @@ data class AppointmentEntity(
 )
 
 /**
- * Append-only historical visit entity.
- * Every recorded visit creates a new immutable row so prior history is never overwritten.
+ * Append-only historical visit entity shared across Nail Repair and Hair Color services.
+ * Unique clientSubmissionKey guarantees rapid repeated taps never create duplicate visits.
  */
 @Entity(
     tableName = "visits",
@@ -91,7 +108,11 @@ data class AppointmentEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index("clientId"), Index("visitDateTimestamp")]
+    indices = [
+        Index("clientId"),
+        Index("visitDateTimestamp"),
+        Index(value = ["clientSubmissionKey"], unique = true)
+    ]
 )
 data class VisitEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -99,13 +120,25 @@ data class VisitEntity(
     val appointmentId: Long? = null,
     val visitDateTimestamp: Long,
     val jalaliDateLabel: String,
+    val serviceCategory: String = ServiceCategory.NAIL,
     val serviceTitle: String,
     val nailFormulaNote: String,
+    // Structured technical fields for selective carry-over from prior session
+    val nailShape: String = "",
+    val nailBaseMaterial: String = "",
+    val nailDesignCode: String = "",
+    val hairColorFormula: String = "",
+    val hairOxidantRatio: String = "",
+    val hairProcessingMinutes: String = "",
+    val hairCareNote: String = "",
     val photoRef: String? = null,
     val totalPrice: Long,
+    val depositApplied: Long = 0L,
     val paidAmount: Long,
     val paymentMethod: String,
     val paymentStatus: String,
+    val clientSubmissionKey: String = UUID.randomUUID().toString(),
+    val isCompleted: Boolean = true,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -140,5 +173,6 @@ data class PaymentEntity(
     val jalaliDateLabel: String,
     val dateKey: String,
     val note: String = "",
+    val isDeposit: Boolean = false,
     val paidAt: Long = System.currentTimeMillis()
 )

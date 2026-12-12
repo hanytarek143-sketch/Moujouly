@@ -1,0 +1,1756 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.South
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.AppointmentEntity
+import com.example.data.local.AppointmentStatus
+import com.example.data.local.ClientEntity
+import com.example.data.local.PaymentMethod
+import com.example.data.local.ServiceCategory
+import com.example.data.local.VisitEntity
+import com.example.data.repository.FreshVisitSubmission
+import com.example.ui.FreshVisitWorkspace
+import com.example.ui.components.NailWorkPhoto
+import com.example.ui.components.StatusPill
+import com.example.ui.components.StudioFilterChip
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberHoney
+import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.ChampagneGoldContainer
+import com.example.ui.theme.CoralAlert
+import com.example.ui.theme.CoralAlertContainer
+import com.example.ui.theme.DeepMulberry
+import com.example.ui.theme.EspressoPlumInk
+import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.MauveTaupeText
+import com.example.ui.theme.OnChampagneGold
+import com.example.ui.theme.OnRosePetal
+import com.example.ui.theme.RosePetalContainer
+import com.example.ui.theme.RoseSandBorder
+import com.example.ui.theme.SageContainer
+import com.example.ui.theme.SageGreen
+import com.example.ui.theme.SilkPorcelain
+import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.VelvetDockBg
+import com.example.ui.theme.VelvetMulberry
+import com.example.util.PersianFormatters
+import com.example.util.PrivatePhotoStorage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val nailServiceSuggestions = listOf(
+    "ترمیم لمینت + فرنچ مرواریدی",
+    "ترمیم پلی‌ژل + بیبی‌بومر",
+    "ژلیش دست + کروم",
+    "مانیکور روسی و لمینت طبیعی"
+)
+
+private val hairServiceSuggestions = listOf(
+    "ریشه‌گیری و رنگساژ کاراملی",
+    "رنگ و لایت + اولاپلکس",
+    "رنگساژ دودی نسکافه‌ای",
+    "ترمیم ریشه و احیای سرد"
+)
+
+private val nailShapes = listOf("بادامی متوسط", "بیضی کلاسیک", "مربعی نرم", "بادامی باریک", "کوتاه طبیعی")
+private val oxidantPresets = listOf("اکسیدان ۶٪ • ۱ به ۱.۵", "اکسیدان ۹٪ • ۱ به ۱.۵", "اکسیدان ۳٪ • ۱ به ۲", "اکسیدان ۶٪ • ۱ به ۱")
+
+/**
+ * Signature choreographed studio experience: "برگهٔ تازه، مرجع قبلی"
+ *
+ * - Smoothly docks the client's last completed visit of the SAME service category into an
+ *   editorial Velvet-Champagne Reference Card at the top.
+ * - Lets the specialist selectively pull ONLY desired technical fields (shape, base, formula,
+ *   oxidant, processing time, care note) into today's fresh sheet.
+ * - Prior photo stays strictly as a visual reference — never auto-filled into today's visit.
+ * - Total price, today's payment, and new photo ALWAYS start blank; full payment is NEVER defaulted.
+ * - Real private photos only (no sample picker), copied into persistent app-private filesDir.
+ * - Displays and deducts an appointment's unapplied deposit strictly ONCE.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FreshVisitStudioCanvas(
+    workspace: FreshVisitWorkspace,
+    clients: List<ClientEntity>,
+    allVisits: List<VisitEntity>,
+    allAppointments: List<AppointmentEntity>,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
+    onSubmit: (FreshVisitSubmission) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    BackHandler(enabled = !isSubmitting, onBack = onDismiss)
+
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val todayKey = remember { PersianFormatters.todayDateKey() }
+
+    // Choreographed 2-beat entrance animation ("prior card docks -> fresh sheet unfurls")
+    var referenceDocked by remember(workspace.submissionKey) { mutableStateOf(false) }
+    var freshSheetRevealed by remember(workspace.submissionKey) { mutableStateOf(false) }
+    LaunchedEffect(workspace.submissionKey) {
+        referenceDocked = true
+        delay(95L)
+        freshSheetRevealed = true
+    }
+
+    var selectedClientId by remember(workspace.submissionKey, clients) {
+        mutableStateOf(workspace.initialClientId ?: clients.firstOrNull()?.id)
+    }
+    var serviceCategory by remember(workspace.submissionKey) {
+        mutableStateOf(workspace.initialServiceCategory)
+    }
+    var referenceExpanded by remember(workspace.submissionKey) { mutableStateOf(true) }
+
+    val selectedClient = remember(clients, selectedClientId) {
+        clients.firstOrNull { it.id == selectedClientId }
+    }
+
+    // Resolve active appointment only if linked or explicitly matching client + today + same service
+    val activeAppointment = remember(workspace.linkedAppointment, allAppointments, selectedClientId, serviceCategory, todayKey) {
+        val explicit = workspace.linkedAppointment?.let { linked ->
+            allAppointments.firstOrNull { it.id == linked.id } ?: linked
+        }
+        when {
+            explicit != null && explicit.clientId == selectedClientId && explicit.linkedVisitId == null -> explicit
+            workspace.linkedAppointment == null && selectedClientId != null -> {
+                allAppointments.firstOrNull {
+                    it.clientId == selectedClientId &&
+                        it.dateKey == todayKey &&
+                        it.serviceCategory == serviceCategory &&
+                        it.linkedVisitId == null &&
+                        (it.status == AppointmentStatus.IN_PROGRESS || it.status == AppointmentStatus.SCHEDULED)
+                }
+            }
+            else -> null
+        }
+    }
+
+    val unappliedDeposit = remember(activeAppointment) {
+        if (
+            activeAppointment != null &&
+            activeAppointment.depositAmount > 0L &&
+            activeAppointment.depositAppliedVisitId == null
+        ) {
+            activeAppointment.depositAmount
+        } else {
+            0L
+        }
+    }
+
+    // Last COMPLETED visit of the EXACT SAME service category for this client
+    val referenceVisit = remember(allVisits, selectedClientId, serviceCategory) {
+        if (selectedClientId == null) null
+        else allVisits.firstOrNull {
+            it.clientId == selectedClientId &&
+                it.serviceCategory == serviceCategory &&
+                it.isCompleted
+        }
+    }
+
+    // Fresh Sheet form state — Notice: price, payment, and private photo ALWAYS start BLANK!
+    var serviceTitle by remember(workspace.submissionKey) {
+        mutableStateOf(
+            activeAppointment?.serviceTitle ?: if (serviceCategory == ServiceCategory.HAIR_COLOR) {
+                "ریشه‌گیری و رنگساژ"
+            } else {
+                "ترمیم ناخن"
+            }
+        )
+    }
+
+    // Nail specialized fields
+    var nailShape by remember(workspace.submissionKey) { mutableStateOf("") }
+    var nailBaseMaterial by remember(workspace.submissionKey) { mutableStateOf("") }
+    var nailDesignCode by remember(workspace.submissionKey) { mutableStateOf("") }
+
+    // Hair color specialized fields
+    var hairColorFormula by remember(workspace.submissionKey) { mutableStateOf("") }
+    var hairOxidantRatio by remember(workspace.submissionKey) { mutableStateOf("") }
+    var hairProcessingMinutes by remember(workspace.submissionKey) { mutableStateOf("") }
+    var hairCareNote by remember(workspace.submissionKey) { mutableStateOf("") }
+
+    var generalNote by remember(workspace.submissionKey) { mutableStateOf("") }
+
+    // Track which technical detail chips have been carried over from referenceVisit
+    var carriedKeys by remember(workspace.submissionKey, selectedClientId, serviceCategory) {
+        mutableStateOf(setOf<String>())
+    }
+
+    // Private photo (copied to filesDir — NO sample photos!)
+    var privatePhotoPath by remember(workspace.submissionKey) { mutableStateOf<String?>(null) }
+    var isSavingPhoto by remember { mutableStateOf(false) }
+
+    // Financial fields: STRICTLY BLANK by default, NO default full payment!
+    var totalPriceInput by remember(workspace.submissionKey) { mutableStateOf("") }
+    var paidTodayInput by remember(workspace.submissionKey) { mutableStateOf("") }
+    var paymentMethod by remember(workspace.submissionKey) { mutableStateOf(PaymentMethod.CARD_POS) }
+    var paymentNote by remember(workspace.submissionKey) { mutableStateOf("") }
+
+    val parsedTotal = PersianFormatters.parseTomanInput(totalPriceInput)
+    val parsedPaidToday = PersianFormatters.parseTomanInput(paidTodayInput)
+    val remainingAfterDeposit = (parsedTotal - unappliedDeposit).coerceAtLeast(0L)
+    val finalRemaining = (parsedTotal - unappliedDeposit - parsedPaidToday).coerceAtLeast(0L)
+
+    // Zero-permission Android Photo Picker -> persist immediately into app-private filesDir
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isSavingPhoto = true
+            coroutineScope.launch {
+                val persistedPath = PrivatePhotoStorage.persistPickedPhoto(context, uri)
+                if (persistedPath != null) {
+                    privatePhotoPath = persistedPath
+                }
+                isSavingPhoto = false
+            }
+        }
+    }
+
+    fun switchServiceCategory(newCategory: String) {
+        if (newCategory == serviceCategory) return
+        serviceCategory = newCategory
+        carriedKeys = emptySet()
+        // Update default title gently only if user hasn't customized or matches generic default
+        if (
+            serviceTitle.isBlank() ||
+            serviceTitle in nailServiceSuggestions ||
+            serviceTitle in hairServiceSuggestions ||
+            serviceTitle == "ترمیم ناخن" ||
+            serviceTitle == "ریشه‌گیری و رنگساژ"
+        ) {
+            serviceTitle = if (newCategory == ServiceCategory.HAIR_COLOR) {
+                "ریشه‌گیری و رنگساژ"
+            } else {
+                "ترمیم ناخن"
+            }
+        }
+    }
+
+    fun toggleCarryDetail(key: String, ref: VisitEntity) {
+        val next = carriedKeys.toMutableSet()
+        val adding = key !in next
+        if (adding) next.add(key) else next.remove(key)
+        carriedKeys = next
+
+        when (key) {
+            "nail_shape" -> nailShape = if (adding) ref.nailShape else ""
+            "nail_base" -> nailBaseMaterial = if (adding) ref.nailBaseMaterial else ""
+            "nail_design" -> nailDesignCode = if (adding) ref.nailDesignCode else ""
+            "nail_note" -> generalNote = if (adding) ref.nailFormulaNote else ""
+            "hair_formula" -> hairColorFormula = if (adding) ref.hairColorFormula else ""
+            "hair_oxidant" -> hairOxidantRatio = if (adding) ref.hairOxidantRatio else ""
+            "hair_time" -> hairProcessingMinutes = if (adding) ref.hairProcessingMinutes else ""
+            "hair_care" -> hairCareNote = if (adding) ref.hairCareNote else ""
+        }
+    }
+
+    fun carryAllTechnicalDetails(ref: VisitEntity) {
+        if (serviceCategory == ServiceCategory.HAIR_COLOR) {
+            val keys = buildSet {
+                if (ref.hairColorFormula.isNotBlank()) {
+                    add("hair_formula")
+                    hairColorFormula = ref.hairColorFormula
+                }
+                if (ref.hairOxidantRatio.isNotBlank()) {
+                    add("hair_oxidant")
+                    hairOxidantRatio = ref.hairOxidantRatio
+                }
+                if (ref.hairProcessingMinutes.isNotBlank()) {
+                    add("hair_time")
+                    hairProcessingMinutes = ref.hairProcessingMinutes
+                }
+                if (ref.hairCareNote.isNotBlank()) {
+                    add("hair_care")
+                    hairCareNote = ref.hairCareNote
+                }
+            }
+            carriedKeys = keys
+        } else {
+            val keys = buildSet {
+                if (ref.nailShape.isNotBlank()) {
+                    add("nail_shape")
+                    nailShape = ref.nailShape
+                }
+                if (ref.nailBaseMaterial.isNotBlank()) {
+                    add("nail_base")
+                    nailBaseMaterial = ref.nailBaseMaterial
+                }
+                if (ref.nailDesignCode.isNotBlank()) {
+                    add("nail_design")
+                    nailDesignCode = ref.nailDesignCode
+                }
+                if (ref.nailFormulaNote.isNotBlank()) {
+                    add("nail_note")
+                    generalNote = ref.nailFormulaNote
+                }
+            }
+            carriedKeys = keys
+        }
+    }
+
+    val canSubmit = !isSubmitting &&
+        !isSavingPhoto &&
+        selectedClientId != null &&
+        serviceTitle.isNotBlank() &&
+        parsedTotal > 0L
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(VelvetDockBg)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            // Top Velvet Studio Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.12f)
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        enabled = !isSubmitting,
+                        modifier = Modifier.testTag("fresh_visit_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "بستن برگهٔ تازه",
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = if (workspace.startedFromPriorSession) "از جلسهٔ قبلی → برگهٔ تازه" else "ثبت مراجعهٔ تازه",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = PersianFormatters.jalaliTodayFull(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ChampagneGoldContainer
+                    )
+                }
+
+                // Visual balance spacer
+                Box(modifier = Modifier.size(48.dp))
+            }
+
+            // Scrollable Studio Canvas: Velvet Reference Canopy -> Fresh Silk Porcelain Sheet
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                // Client selector (shown when user opened from quick menu without a locked client)
+                if (workspace.initialClientId == null) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(clients, key = { it.id }) { client ->
+                            val isSelected = client.id == selectedClientId
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        selectedClientId = client.id
+                                        carriedKeys = emptySet()
+                                    }
+                                    .testTag("fresh_client_chip_${client.id}"),
+                                shape = RoundedCornerShape(50),
+                                color = if (isSelected) RosePetalContainer else Color.White.copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = client.fullName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isSelected) OnRosePetal else Color.White,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Service Category Morphing Switcher (Nail Repair <-> Hair Color)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ServiceCategoryTabButton(
+                        label = "ترمیم ناخن",
+                        icon = Icons.Rounded.AutoAwesome,
+                        selected = serviceCategory == ServiceCategory.NAIL,
+                        onClick = { switchServiceCategory(ServiceCategory.NAIL) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fresh_category_nail")
+                    )
+                    ServiceCategoryTabButton(
+                        label = "رنگ مو",
+                        icon = Icons.Rounded.Brush,
+                        selected = serviceCategory == ServiceCategory.HAIR_COLOR,
+                        onClick = { switchServiceCategory(ServiceCategory.HAIR_COLOR) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("fresh_category_hair")
+                    )
+                }
+
+                // BEAT 1: Choreographed Prior Session Reference Card ("مرجع جلسهٔ قبلی")
+                val refScale by animateFloatAsState(
+                    targetValue = if (referenceDocked) 1f else 0.93f,
+                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+                    label = "ref_dock_scale"
+                )
+                val refAlpha by animateFloatAsState(
+                    targetValue = if (referenceDocked) 1f else 0f,
+                    animationSpec = tween(240),
+                    label = "ref_dock_alpha"
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                        .graphicsLayer {
+                            scaleX = refScale
+                            scaleY = refScale
+                            alpha = refAlpha
+                        }
+                ) {
+                    AnimatedContent(
+                        targetState = referenceVisit,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically { -it / 6 }) togetherWith fadeOut(tween(150))
+                        },
+                        label = "reference_visit_switcher"
+                    ) { ref ->
+                        if (ref != null) {
+                            PriorReferenceCanopyCard(
+                                clientName = selectedClient?.fullName ?: "مشتری",
+                                referenceVisit = ref,
+                                serviceCategory = serviceCategory,
+                                carriedKeys = carriedKeys,
+                                expanded = referenceExpanded,
+                                onToggleExpand = { referenceExpanded = !referenceExpanded },
+                                onToggleDetail = { key -> toggleCarryDetail(key, ref) },
+                                onCarryAll = { carryAllTechnicalDetails(ref) },
+                                onOpenReferencePhoto = {
+                                    if (!ref.photoRef.isNullOrBlank()) {
+                                        onOpenPhotoLightbox(ref, selectedClient?.fullName ?: "مشتری")
+                                    }
+                                }
+                            )
+                        } else {
+                            NoPriorReferenceCanopyCard(
+                                clientName = selectedClient?.fullName ?: "مشتری",
+                                serviceCategory = serviceCategory
+                            )
+                        }
+                    }
+                }
+
+                // Delicate Visual Bridge Seam: Prior Reference -> Fresh Sheet
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(0.8.dp, ChampagneGoldContainer.copy(alpha = 0.30f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.South,
+                                contentDescription = null,
+                                tint = ChampagneGoldContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "برگهٔ تازهٔ امروز • مبلغ، پرداخت و عکس جدید خالی‌اند",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ChampagneGoldContainer
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // BEAT 2: Fresh Silk Porcelain Sheet unfurling smoothly beneath the Reference Canopy
+                AnimatedVisibility(
+                    visible = freshSheetRevealed,
+                    enter = slideInVertically(
+                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 340f),
+                        initialOffsetY = { it / 5 }
+                    ) + fadeIn(tween(220))
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                        color = SilkPorcelain
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            // Client + Appointment Status Strip
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = selectedClient?.fullName ?: "انتخاب مشتری",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = EspressoPlumInk
+                                    )
+                                    Text(
+                                        text = if (activeAppointment != null) {
+                                            "متصل به نوبت ساعت ${PersianFormatters.toPersianDigits(activeAppointment.timeSlot)}"
+                                        } else {
+                                            "مراجعهٔ آزاد (بدون نوبت قبلی)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (activeAppointment != null) VelvetMulberry else MauveTaupeText
+                                    )
+                                }
+                                StatusPill(
+                                    text = "سابقهٔ قبلی محفوظ است",
+                                    containerColor = SageContainer,
+                                    contentColor = SageGreen,
+                                    icon = Icons.Rounded.History
+                                )
+                            }
+
+                            // Service Title + Quick Suggestions
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "عنوان خدمت امروز",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = EspressoPlumInk
+                                )
+                                val suggestions = if (serviceCategory == ServiceCategory.HAIR_COLOR) {
+                                    hairServiceSuggestions
+                                } else {
+                                    nailServiceSuggestions
+                                }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(suggestions) { suggestion ->
+                                        StudioFilterChip(
+                                            label = suggestion,
+                                            selected = serviceTitle == suggestion,
+                                            onClick = { serviceTitle = suggestion }
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = serviceTitle,
+                                    onValueChange = { serviceTitle = it },
+                                    label = { Text("عنوان دقیق خدمت") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = freshTextFieldColors(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("fresh_service_title_input")
+                                )
+                            }
+
+                            // Specialized Technical Section (Morphs cleanly between Nail Repair & Hair Color!)
+                            AnimatedContent(
+                                targetState = serviceCategory,
+                                transitionSpec = {
+                                    fadeIn(tween(220)) togetherWith fadeOut(tween(150))
+                                },
+                                label = "specialized_form_section"
+                            ) { category ->
+                                if (category == ServiceCategory.HAIR_COLOR) {
+                                    HairColorTechnicalSection(
+                                        formula = hairColorFormula,
+                                        onFormulaChange = { hairColorFormula = it },
+                                        oxidant = hairOxidantRatio,
+                                        onOxidantChange = { hairOxidantRatio = it },
+                                        processingMinutes = hairProcessingMinutes,
+                                        onProcessingMinutesChange = { hairProcessingMinutes = it },
+                                        careNote = hairCareNote,
+                                        onCareNoteChange = { hairCareNote = it }
+                                    )
+                                } else {
+                                    NailRepairTechnicalSection(
+                                        nailShape = nailShape,
+                                        onNailShapeChange = { nailShape = it },
+                                        baseMaterial = nailBaseMaterial,
+                                        onBaseMaterialChange = { nailBaseMaterial = it },
+                                        designCode = nailDesignCode,
+                                        onDesignCodeChange = { nailDesignCode = it }
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = generalNote,
+                                onValueChange = { generalNote = it },
+                                label = { Text("یادداشت تکمیلی این جلسه (اختیاری)") },
+                                minLines = 2,
+                                maxLines = 3,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = freshTextFieldColors(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("fresh_general_note_input")
+                            )
+
+                            // REAL PRIVATE PHOTO ONLY (NO sample photos!)
+                            PrivatePhotoAttachmentCard(
+                                privatePhotoPath = privatePhotoPath,
+                                isSavingPhoto = isSavingPhoto,
+                                onPickFromGallery = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onRemovePhoto = { privatePhotoPath = null }
+                            )
+
+                            // Financial Section: Deposit (Applied Once) + Explicit Unfilled Price & Payment
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = IvoryCard,
+                                border = BorderStroke(1.dp, RoseSandBorder)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "حساب و پرداخت امروز",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = EspressoPlumInk
+                                    )
+
+                                    if (unappliedDeposit > 0L) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = ChampagneGoldContainer,
+                                            border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.4f)),
+                                            modifier = Modifier.testTag("fresh_deposit_banner")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "بیعانهٔ همین نوبت (یک‌بار اعمال می‌شود)",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = OnChampagneGold,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = "در ثبت نهایی فقط یک بار از مانده کم می‌شود",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MauveTaupeText
+                                                    )
+                                                }
+                                                Text(
+                                                    text = PersianFormatters.formatToman(unappliedDeposit),
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = OnChampagneGold,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = totalPriceInput,
+                                        onValueChange = { totalPriceInput = it },
+                                        label = { Text("مبلغ کل خدمت امروز (تومان)") },
+                                        placeholder = { Text("مبلغ را وارد کنید...") },
+                                        supportingText = {
+                                            if (parsedTotal > 0L) {
+                                                Text(
+                                                    text = PersianFormatters.formatToman(parsedTotal),
+                                                    color = VelvetMulberry,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            } else {
+                                                Text("مبلغ به‌صورت خودکار پر نمی‌شود")
+                                            }
+                                        },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = freshTextFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("fresh_total_price_input")
+                                    )
+
+                                    OutlinedTextField(
+                                        value = paidTodayInput,
+                                        onValueChange = { paidTodayInput = it },
+                                        label = { Text("مبلغ پرداختی امروز (تومان)") },
+                                        placeholder = { Text("خالی = بدون پرداخت امروز") },
+                                        supportingText = {
+                                            Text(
+                                                text = if (parsedPaidToday > 0L) {
+                                                    "دریافتی امروز: ${PersianFormatters.formatToman(parsedPaidToday)}"
+                                                } else {
+                                                    "پرداخت کامل پیش‌فرض نیست؛ در صورت دریافت، مبلغ را بزنید"
+                                                },
+                                                color = MauveTaupeText
+                                            )
+                                        },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = freshTextFieldColors(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("fresh_paid_today_input")
+                                    )
+
+                                    // Explicit one-handed payment helper chips (never auto-selected!)
+                                    if (parsedTotal > 0L) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            StudioFilterChip(
+                                                label = "بدون پرداخت امروز",
+                                                selected = parsedPaidToday == 0L && paidTodayInput == "0",
+                                                onClick = { paidTodayInput = "0" },
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("fresh_pay_zero_chip")
+                                            )
+                                            StudioFilterChip(
+                                                label = if (unappliedDeposit > 0L) {
+                                                    "تسویهٔ مانده (${PersianFormatters.formatNumber(remainingAfterDeposit)})"
+                                                } else {
+                                                    "تسویه کامل (${PersianFormatters.formatNumber(parsedTotal)})"
+                                                },
+                                                selected = parsedPaidToday == remainingAfterDeposit && remainingAfterDeposit > 0L,
+                                                onClick = {
+                                                    paidTodayInput = remainingAfterDeposit.toString()
+                                                },
+                                                modifier = Modifier
+                                                    .weight(1.35f)
+                                                    .testTag("fresh_pay_remaining_chip")
+                                            )
+                                        }
+                                    }
+
+                                    // Payment method selector (only relevant if paidToday > 0)
+                                    AnimatedVisibility(visible = parsedPaidToday > 0L) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = "روش پرداخت امروز",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MauveTaupeText
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                listOf(
+                                                    PaymentMethod.CARD_POS to "کارت‌خوان",
+                                                    PaymentMethod.CARD_TRANSFER to "کارت‌به‌کارت",
+                                                    PaymentMethod.CASH to "نقدی"
+                                                ).forEach { (methodKey, label) ->
+                                                    StudioFilterChip(
+                                                        label = label,
+                                                        selected = paymentMethod == methodKey,
+                                                        onClick = { paymentMethod = methodKey },
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Live transparent financial breakdown
+                                    if (parsedTotal > 0L) {
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (finalRemaining == 0L) SageContainer else SoftBlushSurface
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                SummaryAmountRow("مبلغ کل خدمت", PersianFormatters.formatToman(parsedTotal))
+                                                if (unappliedDeposit > 0L) {
+                                                    SummaryAmountRow(
+                                                        "کسر بیعانهٔ نوبت (یک‌بار)",
+                                                        "− ${PersianFormatters.formatToman(unappliedDeposit)}",
+                                                        valueColor = OnChampagneGold
+                                                    )
+                                                }
+                                                SummaryAmountRow(
+                                                    "پرداختی امروز",
+                                                    PersianFormatters.formatToman(parsedPaidToday)
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                SummaryAmountRow(
+                                                    label = "ماندهٔ نهایی",
+                                                    value = if (finalRemaining == 0L) "تسویه کامل ✨"
+                                                    else PersianFormatters.formatToman(finalRemaining),
+                                                    labelWeight = FontWeight.Bold,
+                                                    valueColor = if (finalRemaining == 0L) SageGreen else CoralAlert
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = paymentNote,
+                                        onValueChange = { paymentNote = it },
+                                        label = { Text("توضیح مالی (اختیاری)") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = freshTextFieldColors(),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(84.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // One-Handed Sticky Bottom Submit Bar with Double-Tap Idempotency Guard
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            SilkPorcelain.copy(alpha = 0.94f),
+                            SilkPorcelain
+                        )
+                    )
+                )
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        ) {
+            Button(
+                onClick = {
+                    val clientId = selectedClientId ?: return@Button
+                    onSubmit(
+                        FreshVisitSubmission(
+                            submissionKey = workspace.submissionKey,
+                            clientId = clientId,
+                            appointmentId = activeAppointment?.id,
+                            serviceCategory = serviceCategory,
+                            serviceTitle = serviceTitle,
+                            generalNote = generalNote,
+                            nailShape = nailShape,
+                            nailBaseMaterial = nailBaseMaterial,
+                            nailDesignCode = nailDesignCode,
+                            hairColorFormula = hairColorFormula,
+                            hairOxidantRatio = hairOxidantRatio,
+                            hairProcessingMinutes = hairProcessingMinutes,
+                            hairCareNote = hairCareNote,
+                            photoRef = privatePhotoPath,
+                            totalPrice = parsedTotal,
+                            paidToday = parsedPaidToday,
+                            paymentMethod = paymentMethod,
+                            paymentNote = paymentNote
+                        )
+                    )
+                },
+                enabled = canSubmit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .shadow(
+                        elevation = if (canSubmit) 12.dp else 0.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        ambientColor = VelvetMulberry.copy(alpha = 0.35f),
+                        spotColor = VelvetMulberry.copy(alpha = 0.45f)
+                    )
+                    .testTag("fresh_visit_submit_button"),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VelvetMulberry,
+                    contentColor = Color.White,
+                    disabledContainerColor = RoseSandBorder,
+                    disabledContentColor = MauveTaupeText
+                )
+            ) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "در حال ثبت...",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Verified,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "ثبت مراجعهٔ تازه",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PriorReferenceCanopyCard(
+    clientName: String,
+    referenceVisit: VisitEntity,
+    serviceCategory: String,
+    carriedKeys: Set<String>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onToggleDetail: (String) -> Unit,
+    onCarryAll: () -> Unit,
+    onOpenReferencePhoto: () -> Unit
+) {
+    val detailChips = remember(referenceVisit, serviceCategory) {
+        if (serviceCategory == ServiceCategory.HAIR_COLOR) {
+            buildList {
+                if (referenceVisit.hairColorFormula.isNotBlank()) {
+                    add("hair_formula" to "فرمول: ${referenceVisit.hairColorFormula}")
+                }
+                if (referenceVisit.hairOxidantRatio.isNotBlank()) {
+                    add("hair_oxidant" to referenceVisit.hairOxidantRatio)
+                }
+                if (referenceVisit.hairProcessingMinutes.isNotBlank()) {
+                    add("hair_time" to "مکث: ${referenceVisit.hairProcessingMinutes}")
+                }
+                if (referenceVisit.hairCareNote.isNotBlank()) {
+                    add("hair_care" to "مراقبت: ${referenceVisit.hairCareNote}")
+                }
+            }
+        } else {
+            buildList {
+                if (referenceVisit.nailShape.isNotBlank()) {
+                    add("nail_shape" to "فرم: ${referenceVisit.nailShape}")
+                }
+                if (referenceVisit.nailBaseMaterial.isNotBlank()) {
+                    add("nail_base" to "بیس: ${referenceVisit.nailBaseMaterial}")
+                }
+                if (referenceVisit.nailDesignCode.isNotBlank()) {
+                    add("nail_design" to "طرح: ${referenceVisit.nailDesignCode}")
+                }
+                if (referenceVisit.nailFormulaNote.isNotBlank()) {
+                    add("nail_note" to "یادداشت قبلی")
+                }
+            }
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(spring(dampingRatio = 0.80f, stiffness = 380f))
+            .testTag("prior_reference_card"),
+        shape = RoundedCornerShape(26.dp),
+        color = Color(0xFF3A1D2B),
+        border = BorderStroke(1.dp, ChampagneGoldContainer.copy(alpha = 0.30f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    StatusPill(
+                        text = "مرجع آخرین ${ServiceCategory.label(serviceCategory)}",
+                        containerColor = ChampagneGoldContainer.copy(alpha = 0.22f),
+                        contentColor = ChampagneGoldContainer,
+                        icon = Icons.Rounded.History
+                    )
+                    Text(
+                        text = referenceVisit.jalaliDateLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RosePetalContainer.copy(alpha = 0.82f)
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = "باز یا بسته کردن مرجع",
+                    tint = ChampagneGoldContainer
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!referenceVisit.photoRef.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(70.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable(onClick = onOpenReferencePhoto)
+                                    .testTag("reference_photo_preview")
+                            ) {
+                                NailWorkPhoto(
+                                    photoRef = referenceVisit.photoRef,
+                                    contentDescription = "عکس مرجع جلسه قبلی $clientName",
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(topEnd = 8.dp),
+                                    color = VelvetDockBg.copy(alpha = 0.84f),
+                                    modifier = Modifier.align(Alignment.BottomStart)
+                                ) {
+                                    Text(
+                                        text = "فقط مرجع",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ChampagneGoldContainer,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = referenceVisit.serviceTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "روی هر جزئیات فنی بزنید تا به برگهٔ امروز منتقل شود (مبلغ و عکس منتقل نمی‌شود)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RosePetalContainer.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+
+                    if (detailChips.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            detailChips.forEach { (key, label) ->
+                                val selected = key in carriedKeys
+                                val chipBg by animateColorAsState(
+                                    targetValue = if (selected) RosePetalContainer else Color.White.copy(alpha = 0.11f),
+                                    animationSpec = tween(180),
+                                    label = "carry_chip_$key"
+                                )
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onToggleDetail(key) }
+                                        .testTag("carry_chip_$key"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = chipBg,
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (selected) VelvetMulberry else Color.White.copy(alpha = 0.18f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = VelvetMulberry,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) OnRosePetal else Color.White,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onCarryAll)
+                                    .testTag("carry_all_technical_button"),
+                                shape = RoundedCornerShape(50),
+                                color = ChampagneGoldContainer.copy(alpha = 0.22f)
+                            ) {
+                                Text(
+                                    text = "انتقال همهٔ جزئیات فنی ←",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGoldContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoPriorReferenceCanopyCard(
+    clientName: String,
+    serviceCategory: String
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("no_prior_reference_card"),
+        shape = RoundedCornerShape(24.dp),
+        color = Color.White.copy(alpha = 0.09f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(ChampagneGoldContainer.copy(alpha = 0.20f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = ChampagneGoldContainer,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "اولین مراجعهٔ «${ServiceCategory.label(serviceCategory)}» برای $clientName",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White
+                )
+                Text(
+                    text = "سابقهٔ قبلی در این خدمت ثبت نشده؛ با ثبت امروز اولین مرجع تخصصی ساخته می‌شود.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RosePetalContainer.copy(alpha = 0.78f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServiceCategoryTabButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) RosePetalContainer else Color.White.copy(alpha = 0.10f),
+        animationSpec = tween(200),
+        label = "service_tab_bg_$label"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) OnRosePetal else Color.White.copy(alpha = 0.82f),
+        animationSpec = tween(200),
+        label = "service_tab_fg_$label"
+    )
+
+    Surface(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = bg,
+        border = BorderStroke(
+            1.dp,
+            if (selected) VelvetMulberry.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(7.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun NailRepairTechnicalSection(
+    nailShape: String,
+    onNailShapeChange: (String) -> Unit,
+    baseMaterial: String,
+    onBaseMaterialChange: (String) -> Unit,
+    designCode: String,
+    onDesignCodeChange: (String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = IvoryCard,
+        border = BorderStroke(1.dp, RoseSandBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = VelvetMulberry,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "بخش تخصصی ترمیم ناخن",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = EspressoPlumInk
+                )
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                items(nailShapes) { shape ->
+                    StudioFilterChip(
+                        label = shape,
+                        selected = nailShape == shape,
+                        onClick = { onNailShapeChange(shape) }
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = nailShape,
+                onValueChange = onNailShapeChange,
+                label = { Text("فرم و قد ناخن") },
+                placeholder = { Text("مثلاً: بادامی متوسط") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = freshTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fresh_nail_shape_input")
+            )
+
+            OutlinedTextField(
+                value = baseMaterial,
+                onValueChange = onBaseMaterialChange,
+                label = { Text("بیس و متریال مصرفی") },
+                placeholder = { Text("مثلاً: رابر بیس هلویی ۱۲ + لمینت") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = freshTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fresh_nail_base_input")
+            )
+
+            OutlinedTextField(
+                value = designCode,
+                onValueChange = onDesignCodeChange,
+                label = { Text("کد لاک، طرح و افکت") },
+                placeholder = { Text("مثلاً: فرنچ صدفی + کروم مرواریدی") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = freshTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fresh_nail_design_input")
+            )
+        }
+    }
+}
+
+@Composable
+private fun HairColorTechnicalSection(
+    formula: String,
+    onFormulaChange: (String) -> Unit,
+    oxidant: String,
+    onOxidantChange: (String) -> Unit,
+    processingMinutes: String,
+    onProcessingMinutesChange: (String) -> Unit,
+    careNote: String,
+    onCareNoteChange: (String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = IvoryCard,
+        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Brush,
+                    contentDescription = null,
+                    tint = ChampagneGold,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "بخش تخصصی رنگ مو",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = EspressoPlumInk
+                )
+            }
+
+            OutlinedTextField(
+                value = formula,
+                onValueChange = onFormulaChange,
+                label = { Text("فرمول رنگ و گرم ترکیبی") },
+                placeholder = { Text("مثلاً: ۷.۱ دودی (۳۰ گرم) + ۸.۳ طلایی (۱۵ گرم)") },
+                minLines = 2,
+                shape = RoundedCornerShape(16.dp),
+                colors = freshTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fresh_hair_formula_input")
+            )
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                items(oxidantPresets) { preset ->
+                    StudioFilterChip(
+                        label = preset,
+                        selected = oxidant == preset,
+                        onClick = { onOxidantChange(preset) }
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = oxidant,
+                    onValueChange = onOxidantChange,
+                    label = { Text("اکسیدان و نسبت") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = freshTextFieldColors(),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .testTag("fresh_hair_oxidant_input")
+                )
+                OutlinedTextField(
+                    value = processingMinutes,
+                    onValueChange = onProcessingMinutesChange,
+                    label = { Text("زمان مکث") },
+                    placeholder = { Text("۳۵ دقیقه") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = freshTextFieldColors(),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .testTag("fresh_hair_time_input")
+                )
+            }
+
+            OutlinedTextField(
+                value = careNote,
+                onValueChange = onCareNoteChange,
+                label = { Text("مراقبت، پلکس یا وضعیت ساقه") },
+                placeholder = { Text("مثلاً: اولاپلکس شماره ۱ + محافظ کف سر") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = freshTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fresh_hair_care_input")
+            )
+        }
+    }
+}
+
+@Composable
+private fun PrivatePhotoAttachmentCard(
+    privatePhotoPath: String?,
+    isSavingPhoto: Boolean,
+    onPickFromGallery: () -> Unit,
+    onRemovePhoto: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = IvoryCard,
+        border = BorderStroke(1.dp, RoseSandBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "عکس نتیجهٔ امروز (خصوصی)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = EspressoPlumInk
+                )
+                StatusPill(
+                    text = "ماندگار در حافظهٔ خصوصی اپ",
+                    containerColor = SoftBlushSurface,
+                    contentColor = MauveTaupeText,
+                    icon = Icons.Rounded.Lock
+                )
+            }
+
+            if (privatePhotoPath != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    NailWorkPhoto(
+                        photoRef = privatePhotoPath,
+                        contentDescription = "عکس خصوصی انتخاب‌شده برای امروز",
+                        modifier = Modifier
+                            .size(84.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "عکس جدید به‌صورت خصوصی ذخیره شد",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SageGreen
+                        )
+                        Text(
+                            text = "پس از بستن و باز کردن مجدد اپ نیز در پرونده باقی می‌ماند.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MauveTaupeText
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onPickFromGallery),
+                                shape = RoundedCornerShape(12.dp),
+                                color = SoftBlushSurface
+                            ) {
+                                Text(
+                                    text = "تعویض عکس",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VelvetMulberry,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onRemovePhoto),
+                                shape = RoundedCornerShape(12.dp),
+                                color = CoralAlertContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = CoralAlert,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "حذف",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CoralAlert
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(78.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable(enabled = !isSavingPhoto, onClick = onPickFromGallery)
+                        .testTag("fresh_pick_private_photo_button"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = RosePetalContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, VelvetMulberry.copy(alpha = 0.28f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isSavingPhoto) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = VelvetMulberry
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = null,
+                                tint = VelvetMulberry,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "انتخاب عکس خصوصی از گالری گوشی",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = VelvetMulberry,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "اختیاری • عکس قبلی فقط مرجع می‌ماند",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MauveTaupeText
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryAmountRow(
+    label: String,
+    value: String,
+    labelWeight: FontWeight = FontWeight.Normal,
+    valueColor: Color = EspressoPlumInk
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MauveTaupeText,
+            fontWeight = labelWeight
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            color = valueColor,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun freshTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = IvoryCard,
+    unfocusedContainerColor = IvoryCard,
+    focusedBorderColor = VelvetMulberry,
+    unfocusedBorderColor = RoseSandBorder,
+    focusedLabelColor = VelvetMulberry,
+    unfocusedLabelColor = MauveTaupeText
+)

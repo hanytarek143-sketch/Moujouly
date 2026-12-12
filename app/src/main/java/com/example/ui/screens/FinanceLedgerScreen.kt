@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,20 +45,20 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.PaymentMethod
 import com.example.data.local.VisitEntity
 import com.example.data.repository.PaymentWithClient
+import com.example.data.repository.PendingDepositItem
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.CoralAlert
-import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.DeepMulberry
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
 import com.example.ui.theme.MauveTaupeText
+import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RoseSandBorder
-import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
@@ -70,6 +69,7 @@ import com.example.util.PersianFormatters
 @Composable
 fun FinanceLedgerScreen(
     payments: List<PaymentWithClient>,
+    pendingDeposits: List<PendingDepositItem>,
     allVisits: List<VisitEntity>,
     selectedMethodFilter: String?,
     onSelectMethodFilter: (String?) -> Unit,
@@ -80,6 +80,9 @@ fun FinanceLedgerScreen(
     val totalCollected = remember(payments) { payments.sumOf { it.payment.amount } }
     val todayCollected = remember(payments, todayKey) {
         payments.filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
+    }
+    val pendingDepositTotal = remember(pendingDeposits) {
+        pendingDeposits.sumOf { it.appointment.depositAmount }
     }
     val totalUnpaid = remember(allVisits) {
         allVisits.sumOf { (it.totalPrice - it.paidAmount).coerceAtLeast(0L) }
@@ -115,7 +118,7 @@ fun FinanceLedgerScreen(
         item(key = "finance_header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "گزارش درآمد و تسویه‌ها",
+                    text = "گزارش درآمد، بیعانه‌ها و تسویه‌ها",
                     style = MaterialTheme.typography.labelLarge,
                     color = VelvetMulberry
                 )
@@ -226,6 +229,72 @@ fun FinanceLedgerScreen(
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Open appointment deposits waiting to be applied once upon completion
+        if (pendingDeposits.isNotEmpty()) {
+            item(key = "pending_deposits_card") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = ChampagneGoldContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.35f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "بیعانه‌های نوبت‌های باز",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = OnChampagneGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = PersianFormatters.formatToman(pendingDepositTotal),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = OnChampagneGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        pendingDeposits.forEach { dep ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onOpenClientProfile(dep.appointment.clientId) }
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = dep.clientName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = EspressoPlumInk
+                                    )
+                                    Text(
+                                        text = "${dep.appointment.jalaliDateLabel} • ساعت ${PersianFormatters.toPersianDigits(dep.appointment.timeSlot)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MauveTaupeText
+                                    )
+                                }
+                                Text(
+                                    text = PersianFormatters.formatToman(dep.appointment.depositAmount),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = OnChampagneGold,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -405,11 +474,23 @@ private fun PaymentLedgerCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(
-                    text = item.clientName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = EspressoPlumInk
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.clientName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = EspressoPlumInk
+                    )
+                    if (payment.isDeposit) {
+                        StatusPill(
+                            text = "بیعانه",
+                            containerColor = ChampagneGoldContainer,
+                            contentColor = OnChampagneGold
+                        )
+                    }
+                }
                 Text(
                     text = payment.serviceLabel,
                     style = MaterialTheme.typography.bodySmall,
@@ -431,7 +512,7 @@ private fun PaymentLedgerCard(
                 Text(
                     text = PersianFormatters.formatToman(payment.amount),
                     style = MaterialTheme.typography.labelLarge,
-                    color = SageGreen,
+                    color = if (payment.isDeposit) OnChampagneGold else SageGreen,
                     fontWeight = FontWeight.Bold
                 )
                 StatusPill(

@@ -31,7 +31,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NoteAlt
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Spa
@@ -59,10 +61,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppointmentStatus
+import com.example.data.local.ServiceCategory
 import com.example.data.repository.AppointmentWithClient
 import com.example.data.repository.PaymentWithClient
 import com.example.ui.ScheduleFilter
 import com.example.ui.components.NailWorkPhoto
+import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
@@ -97,7 +101,7 @@ fun TodayScheduleScreen(
     onSelectDayOffset: (Int) -> Unit,
     onSelectFilter: (ScheduleFilter) -> Unit,
     onOpenClientProfile: (Long) -> Unit,
-    onRecordVisitFromAppointment: (AppointmentWithClient) -> Unit,
+    onStartFreshVisitFromAppointment: (AppointmentWithClient) -> Unit,
     onStartAppointment: (Long) -> Unit,
     onAddAppointment: () -> Unit,
     modifier: Modifier = Modifier
@@ -211,7 +215,7 @@ fun TodayScheduleScreen(
                     HeroSpotlightAppointmentCard(
                         item = spotlightAppointment,
                         onOpenProfile = { onOpenClientProfile(spotlightAppointment.client.id) },
-                        onRecordVisit = { onRecordVisitFromAppointment(spotlightAppointment) }
+                        onStartFreshVisit = { onStartFreshVisitFromAppointment(spotlightAppointment) }
                     )
                 }
             }
@@ -263,7 +267,7 @@ fun TodayScheduleScreen(
                         isLast = index == filteredAppointments.lastIndex,
                         onOpenProfile = { onOpenClientProfile(item.client.id) },
                         onStartAppointment = { onStartAppointment(item.appointment.id) },
-                        onRecordVisit = { onRecordVisitFromAppointment(item) }
+                        onStartFreshVisit = { onStartFreshVisitFromAppointment(item) }
                     )
                 }
             }
@@ -301,7 +305,7 @@ private fun StudioScheduleHeader(
                     }
                 }
                 Text(
-                    text = "استودیو رُزِت",
+                    text = "استودیو رُزِت • ناخن و رنگ مو",
                     style = MaterialTheme.typography.labelLarge,
                     color = VelvetMulberry,
                     fontWeight = FontWeight.Bold
@@ -318,7 +322,6 @@ private fun StudioScheduleHeader(
             )
         }
 
-        // Sleek Today / Tomorrow Switcher Pill
         Surface(
             shape = RoundedCornerShape(50),
             color = IvoryCard,
@@ -434,9 +437,11 @@ private fun EditorialSummaryCard(
 private fun HeroSpotlightAppointmentCard(
     item: AppointmentWithClient,
     onOpenProfile: () -> Unit,
-    onRecordVisit: () -> Unit
+    onStartFreshVisit: () -> Unit
 ) {
-    val isInProgress = item.appointment.status == AppointmentStatus.IN_PROGRESS
+    val appt = item.appointment
+    val isInProgress = appt.status == AppointmentStatus.IN_PROGRESS
+    val hasUnappliedDeposit = appt.depositAmount > 0L && appt.depositAppliedVisitId == null
 
     Surface(
         modifier = Modifier
@@ -451,11 +456,7 @@ private fun HeroSpotlightAppointmentCard(
                 .fillMaxWidth()
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(
-                            VelvetDockBg,
-                            Color(0xFF471B30),
-                            DeepMulberry
-                        )
+                        colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
                     )
                 )
                 .padding(18.dp)
@@ -466,12 +467,15 @@ private fun HeroSpotlightAppointmentCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    StatusPill(
-                        text = if (isInProgress) "در حال انجام روی میز" else "نوبت بعدی امروز",
-                        containerColor = RosePetalContainer.copy(alpha = 0.22f),
-                        contentColor = RosePetalContainer,
-                        icon = Icons.Rounded.AutoAwesome
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusPill(
+                            text = if (isInProgress) "در حال انجام" else "نوبت بعدی",
+                            containerColor = RosePetalContainer.copy(alpha = 0.22f),
+                            contentColor = RosePetalContainer,
+                            icon = Icons.Rounded.AutoAwesome
+                        )
+                        ServiceCategoryPill(category = appt.serviceCategory)
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -483,7 +487,7 @@ private fun HeroSpotlightAppointmentCard(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "ساعت ${PersianFormatters.toPersianDigits(item.appointment.timeSlot)}",
+                            text = PersianFormatters.toPersianDigits(appt.timeSlot),
                             style = MaterialTheme.typography.labelLarge,
                             color = ChampagneGoldContainer
                         )
@@ -523,47 +527,58 @@ private fun HeroSpotlightAppointmentCard(
                             }
                         }
                         Text(
-                            text = item.appointment.serviceTitle,
+                            text = appt.serviceTitle,
                             style = MaterialTheme.typography.bodyMedium,
                             color = RosePetalContainer,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${PersianFormatters.toPersianDigits(item.priorVisitCount)} مراجعه قبلی • ${item.client.nailShape}",
+                            text = if (item.lastSameServiceVisit != null) {
+                                "آخرین ${ServiceCategory.label(appt.serviceCategory)}: ${item.lastSameServiceVisit.jalaliDateLabel}"
+                            } else {
+                                "بدون سابقه قبلی در ${ServiceCategory.label(appt.serviceCategory)}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.72f)
+                            color = Color.White.copy(alpha = 0.76f)
                         )
                     }
                 }
 
-                if (item.client.formulaNotes.isNotBlank() || item.appointment.note.isNotBlank()) {
+                if (hasUnappliedDeposit) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.White.copy(alpha = 0.10f),
-                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f))
+                        shape = RoundedCornerShape(14.dp),
+                        color = ChampagneGoldContainer.copy(alpha = 0.22f),
+                        border = BorderStroke(0.8.dp, ChampagneGoldContainer.copy(alpha = 0.35f))
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.Top
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.NoteAlt,
-                                contentDescription = null,
-                                tint = ChampagneGoldContainer,
-                                modifier = Modifier
-                                    .padding(top = 2.dp)
-                                    .size(16.dp)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Payments,
+                                    contentDescription = null,
+                                    tint = ChampagneGoldContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "بیعانهٔ همین نوبت ثبت شده",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ChampagneGoldContainer
+                                )
+                            }
                             Text(
-                                text = item.appointment.note.ifBlank { item.client.formulaNotes },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.88f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                text = PersianFormatters.formatToman(appt.depositAmount),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -574,11 +589,11 @@ private fun HeroSpotlightAppointmentCard(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
-                        onClick = onRecordVisit,
+                        onClick = onOpenProfile,
                         modifier = Modifier
-                            .weight(1.3f)
+                            .weight(1.25f)
                             .height(48.dp)
-                            .testTag("hero_record_visit_button"),
+                            .testTag("hero_open_profile_button"),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = RosePetalContainer,
@@ -586,30 +601,30 @@ private fun HeroSpotlightAppointmentCard(
                         )
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.TaskAlt,
+                            imageVector = Icons.Rounded.History,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "ثبت مراجعه و پرداخت",
+                            text = "پرونده و جلسهٔ قبلی",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
                     }
 
                     OutlinedButton(
-                        onClick = onOpenProfile,
+                        onClick = onStartFreshVisit,
                         modifier = Modifier
-                            .weight(0.9f)
+                            .weight(0.95f)
                             .height(48.dp)
-                            .testTag("hero_open_profile_button"),
+                            .testTag("hero_record_visit_button"),
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                     ) {
                         Text(
-                            text = "پرونده و عکس‌ها",
+                            text = "برگهٔ تازه",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1
                         )
@@ -626,12 +641,13 @@ private fun AppointmentTimelineCard(
     isLast: Boolean,
     onOpenProfile: () -> Unit,
     onStartAppointment: () -> Unit,
-    onRecordVisit: () -> Unit
+    onStartFreshVisit: () -> Unit
 ) {
     val appt = item.appointment
     val isCompleted = appt.status == AppointmentStatus.COMPLETED
     val isInProgress = appt.status == AppointmentStatus.IN_PROGRESS
     val hasAllergy = item.client.allergyNote.isNotBlank() && item.client.allergyNote != "حساسیت ندارد"
+    val hasUnappliedDeposit = appt.depositAmount > 0L && appt.depositAppliedVisitId == null
 
     val nodeColor = when (appt.status) {
         AppointmentStatus.COMPLETED -> SageGreen
@@ -644,7 +660,6 @@ private fun AppointmentTimelineCard(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.Top
     ) {
-        // Vertical Time Slot & Timeline Node
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.width(48.dp)
@@ -675,13 +690,12 @@ private fun AppointmentTimelineCard(
                     modifier = Modifier
                         .padding(top = 4.dp)
                         .width(1.5.dp)
-                        .height(112.dp)
+                        .height(126.dp)
                         .background(RoseSandBorder)
                 )
             }
         }
 
-        // Editorial Appointment Card
         Surface(
             modifier = Modifier
                 .weight(1f)
@@ -767,6 +781,28 @@ private fun AppointmentTimelineCard(
                     }
                 }
 
+                // Service category + Deposit / History pills
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ServiceCategoryPill(category = appt.serviceCategory)
+                    if (hasUnappliedDeposit) {
+                        StatusPill(
+                            text = "بیعانه ${PersianFormatters.formatNumber(appt.depositAmount)}",
+                            containerColor = ChampagneGoldContainer,
+                            contentColor = OnChampagneGold,
+                            icon = Icons.Rounded.Payments
+                        )
+                    } else if (item.priorVisitCount == 0) {
+                        StatusPill(
+                            text = "بدون سابقه",
+                            containerColor = SoftBlushSurface,
+                            contentColor = MauveTaupeText
+                        )
+                    }
+                }
+
                 if (hasAllergy) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -795,13 +831,24 @@ private fun AppointmentTimelineCard(
                         }
                     }
                 } else if (appt.note.isNotBlank()) {
-                    Text(
-                        text = appt.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MauveTaupeText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NoteAlt,
+                            contentDescription = null,
+                            tint = MauveTaupeText,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = appt.note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MauveTaupeText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Row(
@@ -811,12 +858,16 @@ private fun AppointmentTimelineCard(
                 ) {
                     Column {
                         Text(
-                            text = PersianFormatters.formatToman(appt.estimatedPrice),
-                            style = MaterialTheme.typography.labelLarge,
+                            text = if (item.lastSameServiceVisit != null) {
+                                "دارای مرجع ${ServiceCategory.label(appt.serviceCategory)}"
+                            } else {
+                                "اولین ${ServiceCategory.label(appt.serviceCategory)}"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
                             color = EspressoPlumInk
                         )
                         Text(
-                            text = "${PersianFormatters.toPersianDigits(item.priorVisitCount)} سابقه در پرونده",
+                            text = "${PersianFormatters.toPersianDigits(item.priorVisitCount)} مراجعه در پرونده",
                             style = MaterialTheme.typography.labelSmall,
                             color = MauveTaupeText
                         )
@@ -856,7 +907,7 @@ private fun AppointmentTimelineCard(
                             Surface(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable(onClick = onRecordVisit)
+                                    .clickable(onClick = onStartFreshVisit)
                                     .testTag("record_visit_appt_${appt.id}"),
                                 shape = RoundedCornerShape(12.dp),
                                 color = VelvetMulberry
@@ -873,7 +924,7 @@ private fun AppointmentTimelineCard(
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = "ثبت مراجعه",
+                                        text = "برگهٔ تازه",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold

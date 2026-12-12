@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -21,7 +20,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,15 +47,18 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.OnChampagneGold
+import com.example.ui.theme.OnRosePetal
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.SoftBlushSurface
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
+import com.example.util.PrivatePhotoStorage
 import com.example.util.StudioPhotoCatalog
 
 @Composable
@@ -65,10 +69,24 @@ fun NailWorkPhoto(
     contentScale: ContentScale = ContentScale.Crop
 ) {
     val bundledRes = StudioPhotoCatalog.resolveDrawableOrNull(photoRef)
+    val privateFile = PrivatePhotoStorage.resolvePrivateFileOrNull(photoRef)
+
     when {
         bundledRes != null -> {
             Image(
                 painter = painterResource(id = bundledRes),
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
+            )
+        }
+        privateFile != null -> {
+            val context = LocalContext.current
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(privateFile)
+                    .crossfade(true)
+                    .build(),
                 contentDescription = contentDescription,
                 contentScale = contentScale,
                 modifier = modifier
@@ -104,6 +122,21 @@ fun NailWorkPhoto(
             }
         }
     }
+}
+
+@Composable
+fun ServiceCategoryPill(
+    category: String,
+    modifier: Modifier = Modifier
+) {
+    val isHair = category == ServiceCategory.HAIR_COLOR
+    StatusPill(
+        text = ServiceCategory.label(category),
+        containerColor = if (isHair) ChampagneGoldContainer else RosePetalContainer,
+        contentColor = if (isHair) OnChampagneGold else OnRosePetal,
+        icon = if (isHair) Icons.Rounded.Brush else Icons.Rounded.AutoAwesome,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -234,12 +267,18 @@ fun FullScreenPhotoLightbox(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = clientName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = clientName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White
+                            )
+                            ServiceCategoryPill(category = visit.serviceCategory)
+                        }
                         Text(
                             text = visit.jalaliDateLabel,
                             style = MaterialTheme.typography.bodySmall,
@@ -306,11 +345,19 @@ fun FullScreenPhotoLightbox(
                                 color = RosePetalContainer
                             )
                         }
-                        if (visit.nailFormulaNote.isNotBlank()) {
+                        val techLine = if (visit.serviceCategory == ServiceCategory.HAIR_COLOR) {
+                            listOf(visit.hairColorFormula, visit.hairOxidantRatio, visit.hairProcessingMinutes)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" • ")
+                                .ifBlank { visit.nailFormulaNote }
+                        } else {
+                            visit.nailFormulaNote
+                        }
+                        if (techLine.isNotBlank()) {
                             Text(
-                                text = visit.nailFormulaNote,
+                                text = techLine,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.82f)
+                                color = Color.White.copy(alpha = 0.84f)
                             )
                         }
                     }

@@ -6,9 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,6 +51,7 @@ import com.example.data.local.VisitEntity
 import com.example.data.repository.ClientSummary
 import com.example.ui.ClientFilter
 import com.example.ui.components.NailWorkPhoto
+import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
@@ -97,7 +99,8 @@ fun ClientsDirectoryScreen(
                 summary.client.phone.contains(q, ignoreCase = true) ||
                 summary.client.preferredStyle.contains(q, ignoreCase = true) ||
                 summary.client.nailShape.contains(q, ignoreCase = true) ||
-                summary.client.formulaNotes.contains(q, ignoreCase = true)
+                summary.client.formulaNotes.contains(q, ignoreCase = true) ||
+                summary.client.hairFormulaNotes.contains(q, ignoreCase = true)
             matchesFilter && matchesQuery
         }
     }
@@ -123,7 +126,7 @@ fun ClientsDirectoryScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "پرونده‌ها و گالری کارها",
+                        text = "پرونده‌های مشترک ناخن و رنگ مو",
                         style = MaterialTheme.typography.labelLarge,
                         color = VelvetMulberry
                     )
@@ -147,7 +150,7 @@ fun ClientsDirectoryScreen(
                 onValueChange = onSearchChange,
                 placeholder = {
                     Text(
-                        text = "جستجوی نام، شماره یا سبک ناخن...",
+                        text = "جستجوی نام، شماره، فرمول رنگ یا سبک ناخن...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MauveTaupeText
                     )
@@ -342,6 +345,7 @@ private fun LookbookPreviewTile(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ClientDirectoryCard(
     summary: ClientSummary,
@@ -375,7 +379,7 @@ private fun ClientDirectoryCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -394,29 +398,34 @@ private fun ClientDirectoryCard(
                 }
 
                 Text(
-                    text = "${client.nailShape} • ${client.preferredStyle}",
+                    text = client.preferredStyle,
                     style = MaterialTheme.typography.bodySmall,
                     color = MauveTaupeText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    summary.serviceCategories.forEach { category ->
+                        ServiceCategoryPill(category = category)
+                    }
                     StatusPill(
-                        text = "${PersianFormatters.toPersianDigits(summary.visitCount)} مراجعه",
+                        text = if (summary.visitCount == 0) "بدون سابقه" else "${PersianFormatters.toPersianDigits(summary.visitCount)} مراجعه",
                         containerColor = SoftBlushSurface,
                         contentColor = EspressoPlumInk,
                         icon = Icons.Rounded.History
                     )
-                    StatusPill(
-                        text = "${PersianFormatters.toPersianDigits(summary.photoCount)} عکس",
-                        containerColor = RosePetalContainer,
-                        contentColor = VelvetMulberry,
-                        icon = Icons.Rounded.Collections
-                    )
+                    if (summary.photoCount > 0) {
+                        StatusPill(
+                            text = "${PersianFormatters.toPersianDigits(summary.photoCount)} عکس",
+                            containerColor = RosePetalContainer,
+                            contentColor = VelvetMulberry,
+                            icon = Icons.Rounded.Collections
+                        )
+                    }
                     if (summary.unpaidBalance > 0L) {
                         StatusPill(
                             text = "مانده‌دار",

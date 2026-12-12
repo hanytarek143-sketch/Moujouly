@@ -3,12 +3,19 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -36,7 +44,7 @@ import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NoteAlt
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -47,6 +55,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,12 +70,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.AppointmentEntity
 import com.example.data.local.PaymentMethod
 import com.example.data.local.PaymentStatus
+import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.data.repository.ClientDetail
 import com.example.ui.components.NailWorkPhoto
+import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
+import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
@@ -74,6 +90,7 @@ import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
 import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.OnChampagneGold
+import com.example.ui.theme.OnRosePetal
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RoseSandBorder
 import com.example.ui.theme.SageContainer
@@ -84,11 +101,12 @@ import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClientProfileScreen(
     detail: ClientDetail,
     onBack: () -> Unit,
-    onRecordNewVisit: () -> Unit,
+    onStartFromPriorSession: (serviceCategory: String, linkedAppointment: AppointmentEntity?) -> Unit,
     onBookNewAppointment: () -> Unit,
     onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
     onSettleVisitBalance: (Long, Long) -> Unit,
@@ -98,6 +116,30 @@ fun ClientProfileScreen(
 
     val context = LocalContext.current
     val client = detail.client
+    val todayKey = remember { PersianFormatters.todayDateKey() }
+    val todayAppointment = remember(detail.appointments, todayKey) {
+        detail.activeAppointmentForToday(todayKey)
+    }
+
+    // Active service focus inside the shared Nail + Hair Color profile
+    var focusedService by remember(client.id, todayAppointment?.id) {
+        mutableStateOf(
+            todayAppointment?.serviceCategory
+                ?: detail.visits.firstOrNull()?.serviceCategory
+                ?: ServiceCategory.NAIL
+        )
+    }
+
+    val lastSameServiceVisit = remember(detail.visits, focusedService) {
+        detail.latestCompletedVisitFor(focusedService)
+    }
+    val matchingAppointment = remember(todayAppointment, focusedService) {
+        if (todayAppointment != null && todayAppointment.serviceCategory == focusedService) {
+            todayAppointment
+        } else {
+            null
+        }
+    }
     val hasAllergy = client.allergyNote.isNotBlank() && client.allergyNote != "حساسیت ندارد"
 
     Box(
@@ -113,7 +155,7 @@ fun ClientProfileScreen(
                 start = 20.dp,
                 end = 20.dp,
                 top = 10.dp,
-                bottom = 116.dp
+                bottom = 120.dp
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -141,7 +183,7 @@ fun ClientProfileScreen(
                     }
 
                     Text(
-                        text = "پرونده تخصصی مشتری",
+                        text = "پرونده مشترک مشتری",
                         style = MaterialTheme.typography.titleMedium,
                         color = EspressoPlumInk
                     )
@@ -177,6 +219,7 @@ fun ClientProfileScreen(
                 }
             }
 
+            // Client Identity & Metrics Card
             item(key = "client_hero") {
                 Surface(
                     shape = RoundedCornerShape(28.dp),
@@ -196,7 +239,7 @@ fun ClientProfileScreen(
                                 photoRef = detail.galleryItems.firstOrNull()?.photoRef ?: client.coverPhotoRef,
                                 contentDescription = client.fullName,
                                 modifier = Modifier
-                                    .size(78.dp)
+                                    .size(76.dp)
                                     .clip(RoundedCornerShape(22.dp))
                             )
                             Column(
@@ -219,7 +262,8 @@ fun ClientProfileScreen(
                                 Text(
                                     text = client.preferredStyle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MauveTaupeText
+                                    color = MauveTaupeText,
+                                    maxLines = 2
                                 )
                                 Surface(
                                     modifier = Modifier
@@ -254,7 +298,6 @@ fun ClientProfileScreen(
                             }
                         }
 
-                        // Client Metrics Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -286,71 +329,215 @@ fun ClientProfileScreen(
                             )
                         }
 
-                        // Technical Nail Formula Card
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = SilkPorcelain,
-                            border = BorderStroke(1.dp, RoseSandBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                        if (hasAllergy) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = CoralAlertContainer
                             ) {
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Palette,
+                                        imageVector = Icons.Rounded.WarningAmber,
                                         contentDescription = null,
-                                        tint = VelvetMulberry,
+                                        tint = CoralAlert,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "فرم و فرمول اختصاصی ناخن",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = EspressoPlumInk
+                                        text = client.allergyNote,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CoralAlert,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                                Text(
-                                    text = "فرم دلخواه: ${client.nailShape}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = VelvetMulberry
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SIGNATURE CARD: "از جلسهٔ قبلی شروع کن" (Shared Nail Repair + Hair Color Switcher!)
+            item(key = "start_from_previous_card") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("profile_prior_session_launcher"),
+                    shape = RoundedCornerShape(28.dp),
+                    color = VelvetDockBg,
+                    shadowElevation = 6.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
                                 )
-                                if (client.formulaNotes.isNotBlank()) {
-                                    Text(
-                                        text = client.formulaNotes,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MauveTaupeText
-                                    )
-                                }
-                                if (hasAllergy) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = CoralAlertContainer
+                            )
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "مرجع تخصصی برای جلسهٔ امروز",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (matchingAppointment != null && matchingAppointment.depositAmount > 0L && matchingAppointment.depositAppliedVisitId == null) {
+                                StatusPill(
+                                    text = "بیعانه ${PersianFormatters.formatNumber(matchingAppointment.depositAmount)}",
+                                    containerColor = ChampagneGoldContainer,
+                                    contentColor = OnChampagneGold,
+                                    icon = Icons.Rounded.Payments
+                                )
+                            }
+                        }
+
+                        // Service Category Toggle right inside Client Profile
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ProfileServiceSwitchPill(
+                                label = "ترمیم ناخن",
+                                selected = focusedService == ServiceCategory.NAIL,
+                                icon = Icons.Rounded.AutoAwesome,
+                                onClick = { focusedService = ServiceCategory.NAIL },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_service_nail")
+                            )
+                            ProfileServiceSwitchPill(
+                                label = "رنگ مو",
+                                selected = focusedService == ServiceCategory.HAIR_COLOR,
+                                icon = Icons.Rounded.Brush,
+                                onClick = { focusedService = ServiceCategory.HAIR_COLOR },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_service_hair")
+                            )
+                        }
+
+                        AnimatedContent(
+                            targetState = lastSameServiceVisit,
+                            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
+                            label = "profile_reference_preview"
+                        ) { refVisit ->
+                            if (refVisit != null) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(10.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.WarningAmber,
-                                                contentDescription = null,
-                                                tint = CoralAlert,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = client.allergyNote,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = CoralAlert,
-                                                fontWeight = FontWeight.SemiBold
+                                        if (!refVisit.photoRef.isNullOrBlank()) {
+                                            NailWorkPhoto(
+                                                photoRef = refVisit.photoRef,
+                                                contentDescription = refVisit.serviceTitle,
+                                                modifier = Modifier
+                                                    .size(64.dp)
+                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .clickable { onOpenPhotoLightbox(refVisit, client.fullName) }
                                             )
                                         }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = "آخرین ${ServiceCategory.label(focusedService)} • ${refVisit.jalaliDateLabel}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = ChampagneGoldContainer
+                                            )
+                                            Text(
+                                                text = refVisit.serviceTitle,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val previewSpecs = if (focusedService == ServiceCategory.HAIR_COLOR) {
+                                                listOf(refVisit.hairColorFormula, refVisit.hairOxidantRatio, refVisit.hairProcessingMinutes)
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString(" • ")
+                                            } else {
+                                                listOf(refVisit.nailShape, refVisit.nailBaseMaterial, refVisit.nailDesignCode)
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString(" • ")
+                                            }.ifBlank { refVisit.nailFormulaNote }
+                                            if (previewSpecs.isNotBlank()) {
+                                                Text(
+                                                    text = previewSpecs,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = RosePetalContainer.copy(alpha = 0.86f),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Button(
+                                        onClick = { onStartFromPriorSession(focusedService, matchingAppointment) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("start_from_previous_session_button"),
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = RosePetalContainer,
+                                            contentColor = OnRosePetal
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "از جلسهٔ قبلی شروع کن ← برگهٔ تازه",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        text = "هنوز مراجعه‌ای برای «${ServiceCategory.label(focusedService)}» ثبت نشده است. می‌توانید مستقیم اولین برگهٔ تازه را باز کنید.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = RosePetalContainer.copy(alpha = 0.88f)
+                                    )
+                                    Button(
+                                        onClick = { onStartFromPriorSession(focusedService, matchingAppointment) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(50.dp)
+                                            .testTag("start_from_previous_session_button"),
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = RosePetalContainer,
+                                            contentColor = OnRosePetal
+                                        )
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "ثبت اولین ${ServiceCategory.label(focusedService)}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
                             }
@@ -359,7 +546,7 @@ fun ClientProfileScreen(
                 }
             }
 
-            // Client Nail Gallery
+            // Client Gallery
             item(key = "gallery_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -398,7 +585,7 @@ fun ClientProfileScreen(
                             border = BorderStroke(1.dp, RoseSandBorder)
                         ) {
                             Text(
-                                text = "هنوز عکسی برای این مشتری ثبت نشده؛ هنگام ثبت مراجعه می‌توانید عکس مدل ناخن را پیوست کنید.",
+                                text = "هنوز عکسی برای این مشتری ثبت نشده؛ هنگام ثبت برگهٔ تازه می‌توانید عکس خصوصی از گالری گوشی اضافه کنید.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MauveTaupeText,
                                 modifier = Modifier.padding(16.dp)
@@ -463,7 +650,7 @@ fun ClientProfileScreen(
                 }
             }
 
-            // Append-Only Visit History Header
+            // Append-Only Visit History
             item(key = "history_header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -504,7 +691,7 @@ fun ClientProfileScreen(
                         border = BorderStroke(1.dp, RoseSandBorder)
                     ) {
                         Text(
-                            text = "هنوز مراجعه‌ای برای این مشتری ثبت نشده است. اولین مراجعه را از دکمه پایین ثبت کنید.",
+                            text = "این مشتری هنوز سابقهٔ مراجعه‌ای ندارد. با دکمهٔ پایین می‌توانید اولین مراجعه را ثبت کنید.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MauveTaupeText,
                             modifier = Modifier.padding(18.dp)
@@ -534,7 +721,7 @@ fun ClientProfileScreen(
             }
         }
 
-        // Contextual Floating CTA Bar at bottom for recording a brand-new visit
+        // One-Handed Sticky Floating CTA
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -552,7 +739,7 @@ fun ClientProfileScreen(
                 .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Button(
-                onClick = onRecordNewVisit,
+                onClick = { onStartFromPriorSession(focusedService, matchingAppointment) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
@@ -576,11 +763,53 @@ fun ClientProfileScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "ثبت مراجعه و پرداخت جدید",
+                    text = if (lastSameServiceVisit != null) {
+                        "از جلسهٔ قبلی شروع کن (${ServiceCategory.label(focusedService)})"
+                    } else {
+                        "ثبت مراجعهٔ تازه (${ServiceCategory.label(focusedService)})"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileServiceSwitchPill(
+    label: String,
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) VelvetMulberry else Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) EspressoPlumInk else Color.White,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -621,6 +850,7 @@ private fun ProfileStatPill(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VisitHistoryCard(
     visit: VisitEntity,
@@ -630,6 +860,16 @@ private fun VisitHistoryCard(
 ) {
     val remaining = (visit.totalPrice - visit.paidAmount).coerceAtLeast(0L)
     val isPaid = visit.paymentStatus == PaymentStatus.PAID || remaining == 0L
+
+    val technicalChips = remember(visit) {
+        if (visit.serviceCategory == ServiceCategory.HAIR_COLOR) {
+            listOf(visit.hairColorFormula, visit.hairOxidantRatio, visit.hairProcessingMinutes, visit.hairCareNote)
+                .filter { it.isNotBlank() }
+        } else {
+            listOf(visit.nailShape, visit.nailBaseMaterial, visit.nailDesignCode)
+                .filter { it.isNotBlank() }
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -650,7 +890,7 @@ private fun VisitHistoryCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -664,9 +904,10 @@ private fun VisitHistoryCard(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
+                    ServiceCategoryPill(category = visit.serviceCategory)
                     Text(
                         text = visit.jalaliDateLabel,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MauveTaupeText
                     )
                 }
@@ -697,14 +938,33 @@ private fun VisitHistoryCard(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = visit.serviceTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = EspressoPlumInk
                     )
-                    if (visit.nailFormulaNote.isNotBlank()) {
+                    if (technicalChips.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            technicalChips.forEach { chip ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SoftBlushSurface
+                                ) {
+                                    Text(
+                                        text = chip,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EspressoPlumInk,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    } else if (visit.nailFormulaNote.isNotBlank()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.Top
@@ -738,14 +998,23 @@ private fun VisitHistoryCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = PersianFormatters.formatToman(visit.totalPrice),
                             style = MaterialTheme.typography.labelLarge,
                             color = EspressoPlumInk
                         )
+                        val detailLine = buildString {
+                            if (visit.depositApplied > 0L) {
+                                append("بیعانه: ${PersianFormatters.formatNumber(visit.depositApplied)} • ")
+                            }
+                            append("پرداختی کل: ${PersianFormatters.formatNumber(visit.paidAmount)}")
+                            if (visit.paidAmount > visit.depositApplied) {
+                                append(" (${PaymentMethod.label(visit.paymentMethod)})")
+                            }
+                        }
                         Text(
-                            text = "روش پرداخت: ${PaymentMethod.label(visit.paymentMethod)}",
+                            text = detailLine,
                             style = MaterialTheme.typography.labelSmall,
                             color = MauveTaupeText
                         )

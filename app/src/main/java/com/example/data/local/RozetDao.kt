@@ -16,6 +16,9 @@ interface RozetDao {
     @Query("SELECT COUNT(*) FROM clients")
     suspend fun getClientCount(): Int
 
+    @Query("SELECT * FROM clients WHERE fullName = :fullName LIMIT 1")
+    suspend fun getClientByName(fullName: String): ClientEntity?
+
     @Query("SELECT * FROM clients WHERE id = :clientId LIMIT 1")
     fun observeClientById(clientId: Long): Flow<ClientEntity?>
 
@@ -25,14 +28,41 @@ interface RozetDao {
     @Query("SELECT * FROM appointments WHERE dateKey = :dateKey ORDER BY timeSlot ASC")
     fun observeAppointmentsByDate(dateKey: String): Flow<List<AppointmentEntity>>
 
+    @Query("SELECT * FROM appointments WHERE id = :appointmentId LIMIT 1")
+    suspend fun getAppointmentById(appointmentId: Long): AppointmentEntity?
+
     @Query("SELECT * FROM visits ORDER BY visitDateTimestamp DESC, id DESC")
     fun observeAllVisits(): Flow<List<VisitEntity>>
 
     @Query("SELECT * FROM visits WHERE clientId = :clientId ORDER BY visitDateTimestamp DESC, id DESC")
     fun observeVisitsByClient(clientId: Long): Flow<List<VisitEntity>>
 
+    @Query(
+        "SELECT * FROM visits WHERE clientId = :clientId AND serviceCategory = :serviceCategory " +
+            "AND isCompleted = 1 ORDER BY visitDateTimestamp DESC, id DESC LIMIT 1"
+    )
+    suspend fun getLatestCompletedVisitForService(
+        clientId: Long,
+        serviceCategory: String
+    ): VisitEntity?
+
+    @Query(
+        "SELECT * FROM visits WHERE clientId = :clientId AND serviceCategory = :serviceCategory " +
+            "AND isCompleted = 1 ORDER BY visitDateTimestamp DESC, id DESC LIMIT 1"
+    )
+    fun observeLatestCompletedVisitForService(
+        clientId: Long,
+        serviceCategory: String
+    ): Flow<VisitEntity?>
+
     @Query("SELECT * FROM visits WHERE id = :visitId LIMIT 1")
     suspend fun getVisitById(visitId: Long): VisitEntity?
+
+    @Query("SELECT * FROM visits WHERE clientSubmissionKey = :submissionKey LIMIT 1")
+    suspend fun getVisitBySubmissionKey(submissionKey: String): VisitEntity?
+
+    @Query("SELECT COUNT(*) FROM visits WHERE clientId = :clientId AND serviceCategory = :serviceCategory")
+    suspend fun countVisitsByClientAndCategory(clientId: Long, serviceCategory: String): Int
 
     @Query("SELECT * FROM payments ORDER BY paidAt DESC, id DESC")
     fun observeAllPayments(): Flow<List<PaymentEntity>>
@@ -46,22 +76,21 @@ interface RozetDao {
     @Query("UPDATE clients SET coverPhotoRef = :photoRef WHERE id = :clientId")
     suspend fun updateClientCoverPhoto(clientId: Long, photoRef: String)
 
-    @Query("UPDATE clients SET formulaNotes = :notes, nailShape = :nailShape, allergyNote = :allergyNote WHERE id = :clientId")
-    suspend fun updateClientTechnicalNotes(
-        clientId: Long,
-        notes: String,
-        nailShape: String,
-        allergyNote: String
-    )
+    @Query("UPDATE clients SET hairFormulaNotes = :hairFormulaNotes WHERE id = :clientId")
+    suspend fun updateClientHairFormula(clientId: Long, hairFormulaNotes: String)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAppointment(appointment: AppointmentEntity): Long
 
-    @Query("UPDATE appointments SET status = :status, linkedVisitId = :linkedVisitId WHERE id = :appointmentId")
-    suspend fun updateAppointmentCompletion(
+    @Query(
+        "UPDATE appointments SET status = :status, linkedVisitId = :linkedVisitId, " +
+            "depositAppliedVisitId = :depositAppliedVisitId WHERE id = :appointmentId"
+    )
+    suspend fun updateAppointmentCompletionWithDeposit(
         appointmentId: Long,
         status: String,
-        linkedVisitId: Long?
+        linkedVisitId: Long?,
+        depositAppliedVisitId: Long?
     )
 
     @Query("UPDATE appointments SET status = :status WHERE id = :appointmentId")
@@ -79,38 +108,101 @@ interface RozetDao {
     @Query("UPDATE visits SET paidAmount = :newPaidAmount, paymentStatus = :newStatus WHERE id = :visitId")
     suspend fun updateVisitPaidAmount(visitId: Long, newPaidAmount: Long, newStatus: String)
 
+    /**
+     * Transactional, idempotent visit & payment recording:
+     * 1. Guards against duplicate taps via unique clientSubmissionKey.
+     * 2. Guards against duplicate recording for the same appointment via linkedVisitId.
+     * 3. Applies an appointment's deposit strictly ONCE (only when depositAppliedVisitId == null).
+     * 4. Never overwrites any prior visit or payment record.
+     */
     @Transaction
     suspend fun recordVisitAndPayment(
         visit: VisitEntity,
+        paidToday: Long,
         dateKey: String,
         paymentNote: String
     ): Long {
-        val insertedVisitId = insertVisit(visit.copy(id = 0L))
-        if (visit.paidAmount > 0L) {
+        val existingByKey = getVisitBySubmissionKey(visit.clientSubmissionKey)
+        if (existingByKey != null) {
+            return existingByKey.id
+        }
+
+        val linkedAppt = visit.appointmentId?.let { getAppointmentById(it) }
+        if (linkedAppt?.linkedVisitId != null) {
+            return linkedAppt.linkedVisitId
+        }
+
+        val appliedDeposit = if (
+            linkedAppt != null &&
+            linkedAppt.depositAmount > 0L &&
+            linkedAppt.depositAppliedVisitId == null
+        ) {
+            linkedAppt.depositAmount
+        } else {
+            0L
+        }
+
+        val sanitizedPaidToday = paidToday.coerceAtLeast(0L)
+        val totalCredited = appliedDeposit + sanitizedPaidToday
+        val computedStatus = PaymentStatus.compute(visit.totalPrice, totalCredited)
+
+        val insertedVisitId = insertVisit(
+            visit.copy(
+                id = 0L,
+                depositApplied = appliedDeposit,
+                paidAmount = totalCredited,
+                paymentStatus = computedStatus,
+                isCompleted = true
+            )
+        )
+
+        if (appliedDeposit > 0L && linkedAppt != null) {
             insertPayment(
                 PaymentEntity(
                     visitId = insertedVisitId,
                     clientId = visit.clientId,
-                    amount = visit.paidAmount,
+                    amount = appliedDeposit,
+                    method = linkedAppt.depositMethod,
+                    serviceLabel = "بیعانهٔ نوبت • ${visit.serviceTitle}",
+                    jalaliDateLabel = visit.jalaliDateLabel,
+                    dateKey = dateKey,
+                    note = "اعمال یک‌بارهٔ بیعانهٔ همین نوبت",
+                    isDeposit = true,
+                    paidAt = visit.visitDateTimestamp - 1_000L
+                )
+            )
+        }
+
+        if (sanitizedPaidToday > 0L) {
+            insertPayment(
+                PaymentEntity(
+                    visitId = insertedVisitId,
+                    clientId = visit.clientId,
+                    amount = sanitizedPaidToday,
                     method = visit.paymentMethod,
                     serviceLabel = visit.serviceTitle,
                     jalaliDateLabel = visit.jalaliDateLabel,
                     dateKey = dateKey,
                     note = paymentNote,
+                    isDeposit = false,
                     paidAt = visit.visitDateTimestamp
                 )
             )
         }
+
         if (!visit.photoRef.isNullOrBlank()) {
             updateClientCoverPhoto(visit.clientId, visit.photoRef)
         }
-        if (visit.appointmentId != null) {
-            updateAppointmentCompletion(
-                appointmentId = visit.appointmentId,
+
+        if (linkedAppt != null) {
+            updateAppointmentCompletionWithDeposit(
+                appointmentId = linkedAppt.id,
                 status = AppointmentStatus.COMPLETED,
-                linkedVisitId = insertedVisitId
+                linkedVisitId = insertedVisitId,
+                depositAppliedVisitId = if (appliedDeposit > 0L) insertedVisitId else linkedAppt.depositAppliedVisitId
             )
         }
+
         return insertedVisitId
     }
 
@@ -124,19 +216,23 @@ interface RozetDao {
     ) {
         val visit = getVisitById(visitId) ?: return
         if (additionalAmount <= 0L) return
-        val updatedPaid = (visit.paidAmount + additionalAmount).coerceAtMost(visit.totalPrice)
+        val remaining = (visit.totalPrice - visit.paidAmount).coerceAtLeast(0L)
+        if (remaining == 0L) return
+        val applied = additionalAmount.coerceAtMost(remaining)
+        val updatedPaid = visit.paidAmount + applied
         val updatedStatus = PaymentStatus.compute(visit.totalPrice, updatedPaid)
         updateVisitPaidAmount(visitId, updatedPaid, updatedStatus)
         insertPayment(
             PaymentEntity(
                 visitId = visitId,
                 clientId = visit.clientId,
-                amount = additionalAmount,
+                amount = applied,
                 method = method,
                 serviceLabel = "تسویه مانده • ${visit.serviceTitle}",
                 jalaliDateLabel = jalaliDateLabel,
                 dateKey = dateKey,
                 note = "تسویه مانده مراجعه قبلی",
+                isDeposit = false,
                 paidAt = System.currentTimeMillis()
             )
         )
