@@ -8,6 +8,10 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+// Only GitHub's test build is separated from the AI Studio install.
+val ciPreview = providers.gradleProperty("rozetCiPreview").orNull == "true"
+val aiStudioDebugKey = rootProject.file("debug.keystore")
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -16,8 +20,8 @@ android {
     applicationId = "com.aistudio.rozetnail.mrxkqp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = providers.gradleProperty("rozetVersionCode").orNull?.toInt() ?: 1
+    versionName = providers.gradleProperty("rozetVersionName").orNull ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -29,7 +33,7 @@ android {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
@@ -50,9 +54,14 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Keep AI Studio's certificate when exported; otherwise use standard Android debug signing.
+      if (aiStudioDebugKey.isFile && !ciPreview) {
+        signingConfig = signingConfigs.getByName("debugConfig")
+      }
+      if (ciPreview) {
+        applicationIdSuffix = ".preview"
+        versionNameSuffix = "-preview"
+      }
     }
   }
   compileOptions {
