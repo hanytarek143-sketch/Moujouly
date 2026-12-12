@@ -70,6 +70,12 @@ interface RozetDao {
     @Query("SELECT * FROM payments WHERE clientId = :clientId ORDER BY paidAt DESC, id DESC")
     fun observePaymentsByClient(clientId: Long): Flow<List<PaymentEntity>>
 
+    @Query("SELECT COUNT(*) FROM payments WHERE appointmentId = :appointmentId AND isDeposit = 1")
+    suspend fun countDepositPaymentsForAppointment(appointmentId: Long): Int
+
+    @Query("UPDATE payments SET visitId = :visitId WHERE appointmentId = :appointmentId AND isDeposit = 1 AND visitId IS NULL")
+    suspend fun linkDepositPaymentToVisit(appointmentId: Long, visitId: Long)
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertClient(client: ClientEntity): Long
 
@@ -96,9 +102,6 @@ interface RozetDao {
     @Query("UPDATE appointments SET status = :status WHERE id = :appointmentId")
     suspend fun updateAppointmentStatus(appointmentId: Long, status: String)
 
-    /**
-     * Strictly uses ABORT so an existing visit row can never be accidentally overwritten.
-     */
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertVisit(visit: VisitEntity): Long
 
@@ -109,11 +112,45 @@ interface RozetDao {
     suspend fun updateVisitPaidAmount(visitId: Long, newPaidAmount: Long, newStatus: String)
 
     /**
-     * Transactional, idempotent visit & payment recording:
+     * Books an appointment and, if a deposit was received, immediately logs the deposit
+     * in the payments ledger under its ACTUAL receipt date (never deferred to visit day).
+     */
+    @Transaction
+    suspend fun createAppointmentWithDeposit(
+        appointment: AppointmentEntity,
+        depositReceivedTimestamp: Long
+    ): Long {
+        val insertedApptId = insertAppointment(appointment.copy(id = 0L))
+        if (appointment.depositAmount > 0L) {
+            val receivedDateKey = appointment.depositReceivedDateKey ?: appointment.dateKey
+            val receivedJalali = appointment.depositReceivedJalaliLabel ?: appointment.jalaliDateLabel
+            insertPayment(
+                PaymentEntity(
+                    visitId = null,
+                    appointmentId = insertedApptId,
+                    clientId = appointment.clientId,
+                    amount = appointment.depositAmount,
+                    method = appointment.depositMethod,
+                    serviceLabel = "بیعانهٔ نوبت • ${appointment.serviceTitle}",
+                    jalaliDateLabel = receivedJalali,
+                    dateKey = receivedDateKey,
+                    note = "دریافت بیعانه به تاریخ واقعی پرداخت",
+                    isDeposit = true,
+                    paidAt = depositReceivedTimestamp
+                )
+            )
+        }
+        return insertedApptId
+    }
+
+    /**
+     * Cash-basis, idempotent visit & payment recording:
      * 1. Guards against duplicate taps via unique clientSubmissionKey.
      * 2. Guards against duplicate recording for the same appointment via linkedVisitId.
-     * 3. Applies an appointment's deposit strictly ONCE (only when depositAppliedVisitId == null).
-     * 4. Never overwrites any prior visit or payment record.
+     * 3. Deducts an appointment's deposit from remaining balance STRICTLY ONCE without
+     *    re-recording it as revenue of today's visit date! The original deposit payment
+     *    keeps its real receipt date and is simply linked to this visitId.
+     * 4. Logs ONLY today's newly received payment (paidToday) under today's dateKey.
      */
     @Transaction
     suspend fun recordVisitAndPayment(
@@ -157,26 +194,37 @@ interface RozetDao {
         )
 
         if (appliedDeposit > 0L && linkedAppt != null) {
-            insertPayment(
-                PaymentEntity(
-                    visitId = insertedVisitId,
-                    clientId = visit.clientId,
-                    amount = appliedDeposit,
-                    method = linkedAppt.depositMethod,
-                    serviceLabel = "بیعانهٔ نوبت • ${visit.serviceTitle}",
-                    jalaliDateLabel = visit.jalaliDateLabel,
-                    dateKey = dateKey,
-                    note = "اعمال یک‌بارهٔ بیعانهٔ همین نوبت",
-                    isDeposit = true,
-                    paidAt = visit.visitDateTimestamp - 1_000L
+            val existingDepositRows = countDepositPaymentsForAppointment(linkedAppt.id)
+            if (existingDepositRows > 0) {
+                // Keep original deposit receipt date untouched; link visitId for traceability only
+                linkDepositPaymentToVisit(linkedAppt.id, insertedVisitId)
+            } else {
+                // Defensive fallback only for legacy appointments missing a prior deposit ledger row
+                val originalDateKey = linkedAppt.depositReceivedDateKey ?: linkedAppt.dateKey
+                val originalJalali = linkedAppt.depositReceivedJalaliLabel ?: linkedAppt.jalaliDateLabel
+                insertPayment(
+                    PaymentEntity(
+                        visitId = insertedVisitId,
+                        appointmentId = linkedAppt.id,
+                        clientId = visit.clientId,
+                        amount = appliedDeposit,
+                        method = linkedAppt.depositMethod,
+                        serviceLabel = "بیعانهٔ نوبت • ${visit.serviceTitle}",
+                        jalaliDateLabel = originalJalali,
+                        dateKey = originalDateKey,
+                        note = "بیعانهٔ ثبت‌شدهٔ نوبت",
+                        isDeposit = true,
+                        paidAt = linkedAppt.createdAt
+                    )
                 )
-            )
+            }
         }
 
         if (sanitizedPaidToday > 0L) {
             insertPayment(
                 PaymentEntity(
                     visitId = insertedVisitId,
+                    appointmentId = linkedAppt?.id,
                     clientId = visit.clientId,
                     amount = sanitizedPaidToday,
                     method = visit.paymentMethod,
@@ -225,6 +273,7 @@ interface RozetDao {
         insertPayment(
             PaymentEntity(
                 visitId = visitId,
+                appointmentId = visit.appointmentId,
                 clientId = visit.clientId,
                 amount = applied,
                 method = method,

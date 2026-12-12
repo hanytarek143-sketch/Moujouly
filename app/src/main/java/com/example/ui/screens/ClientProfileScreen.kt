@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -97,16 +100,26 @@ import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.StudioMotionSpecs
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun ClientProfileScreen(
     detail: ClientDetail,
+    sourceCardKey: String,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onBack: () -> Unit,
-    onStartFromPriorSession: (serviceCategory: String, linkedAppointment: AppointmentEntity?) -> Unit,
+    onStartFromPriorSession: (
+        serviceCategory: String,
+        linkedAppointment: AppointmentEntity?,
+        sharedReferenceKey: String,
+        referenceVisitId: Long?
+    ) -> Unit,
     onBookNewAppointment: () -> Unit,
     onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
     onSettleVisitBalance: (Long, Long) -> Unit,
@@ -219,46 +232,69 @@ fun ClientProfileScreen(
                 }
             }
 
-            // Client Identity & Metrics Card
+            // Client Identity & Metrics Card — Motion #1 Destination (Tapped Card -> Profile Header)
             item(key = "client_hero") {
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = IvoryCard,
-                    border = BorderStroke(1.dp, RoseSandBorder)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                with(sharedTransitionScope) {
+                    val heroCardMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = "card_container_$sourceCardKey"),
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                    )
+                    val heroPhotoMod = if (reduceMotion) Modifier else Modifier.sharedElement(
+                        state = rememberSharedContentState(key = "client_photo_$sourceCardKey"),
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+                    )
+                    val heroNameMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = "client_name_$sourceCardKey"),
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+                    )
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(heroCardMod),
+                        shape = RoundedCornerShape(28.dp),
+                        color = IvoryCard,
+                        border = BorderStroke(1.dp, RoseSandBorder)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            NailWorkPhoto(
-                                photoRef = detail.galleryItems.firstOrNull()?.photoRef ?: client.coverPhotoRef,
-                                contentDescription = client.fullName,
-                                modifier = Modifier
-                                    .size(76.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                            )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                NailWorkPhoto(
+                                    photoRef = detail.galleryItems.firstOrNull()?.photoRef ?: client.coverPhotoRef,
+                                    contentDescription = client.fullName,
+                                    modifier = Modifier
+                                        .size(76.dp)
+                                        .then(heroPhotoMod)
+                                        .clip(RoundedCornerShape(22.dp))
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Text(
-                                        text = client.fullName,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = EspressoPlumInk
-                                    )
-                                    if (client.isVip) {
-                                        VipBadge()
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = client.fullName,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = EspressoPlumInk,
+                                            modifier = heroNameMod
+                                        )
+                                        if (client.isVip) {
+                                            VipBadge()
+                                        }
                                     }
-                                }
                                 Text(
                                     text = client.preferredStyle,
                                     style = MaterialTheme.typography.bodySmall,
@@ -356,20 +392,41 @@ fun ClientProfileScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
 
-            // SIGNATURE CARD: "از جلسهٔ قبلی شروع کن" (Shared Nail Repair + Hair Color Switcher!)
+            // SIGNATURE CARD: "از جلسهٔ قبلی شروع کن" — Motion #2 Origin (Morphs directly into Top Reference Ribbon!)
             item(key = "start_from_previous_card") {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("profile_prior_session_launcher"),
-                    shape = RoundedCornerShape(28.dp),
-                    color = VelvetDockBg,
-                    shadowElevation = 6.dp
-                ) {
+                val launcherRefKey = "launcher_${client.id}"
+                with(sharedTransitionScope) {
+                    val refCardMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = "ref_card_$launcherRefKey"),
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
+                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                    )
+                    val refPhotoMod = if (reduceMotion) Modifier else Modifier.sharedElement(
+                        state = rememberSharedContentState(key = "ref_photo_$launcherRefKey"),
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+                    )
+                    val refTitleMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = "ref_title_$launcherRefKey"),
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+                    )
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(refCardMod)
+                            .testTag("profile_prior_session_launcher"),
+                        shape = RoundedCornerShape(28.dp),
+                        color = VelvetDockBg,
+                        shadowElevation = 6.dp
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -442,6 +499,7 @@ fun ClientProfileScreen(
                                                 contentDescription = refVisit.serviceTitle,
                                                 modifier = Modifier
                                                     .size(64.dp)
+                                                    .then(refPhotoMod)
                                                     .clip(RoundedCornerShape(16.dp))
                                                     .clickable { onOpenPhotoLightbox(refVisit, client.fullName) }
                                             )
@@ -460,7 +518,8 @@ fun ClientProfileScreen(
                                                 style = MaterialTheme.typography.titleSmall,
                                                 color = Color.White,
                                                 maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = refTitleMod
                                             )
                                             val previewSpecs = if (focusedService == ServiceCategory.HAIR_COLOR) {
                                                 listOf(refVisit.hairColorFormula, refVisit.hairOxidantRatio, refVisit.hairProcessingMinutes)
@@ -484,7 +543,14 @@ fun ClientProfileScreen(
                                     }
 
                                     Button(
-                                        onClick = { onStartFromPriorSession(focusedService, matchingAppointment) },
+                                        onClick = {
+                                            onStartFromPriorSession(
+                                                focusedService,
+                                                matchingAppointment,
+                                                launcherRefKey,
+                                                refVisit.id
+                                            )
+                                        },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(50.dp)
@@ -516,7 +582,14 @@ fun ClientProfileScreen(
                                         color = RosePetalContainer.copy(alpha = 0.88f)
                                     )
                                     Button(
-                                        onClick = { onStartFromPriorSession(focusedService, matchingAppointment) },
+                                        onClick = {
+                                            onStartFromPriorSession(
+                                                focusedService,
+                                                matchingAppointment,
+                                                launcherRefKey,
+                                                null
+                                            )
+                                        },
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(50.dp)
@@ -543,6 +616,7 @@ fun ClientProfileScreen(
                             }
                         }
                     }
+                }
                 }
             }
 
@@ -705,13 +779,31 @@ fun ClientProfileScreen(
                     key = { _, visit -> visit.id }
                 ) { index, visit ->
                     val visitNumber = totalVisits - index
+                    val historyRefKey = "history_${visit.id}"
+                    val apptForVisitCategory = if (todayAppointment?.serviceCategory == visit.serviceCategory) {
+                        todayAppointment
+                    } else {
+                        null
+                    }
                     VisitHistoryCard(
                         visit = visit,
                         visitNumber = visitNumber,
+                        historyRefKey = historyRefKey,
+                        reduceMotion = reduceMotion,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
                         onOpenPhoto = {
                             if (!visit.photoRef.isNullOrBlank()) {
                                 onOpenPhotoLightbox(visit, client.fullName)
                             }
+                        },
+                        onUseAsReference = {
+                            onStartFromPriorSession(
+                                visit.serviceCategory,
+                                apptForVisitCategory,
+                                historyRefKey,
+                                visit.id
+                            )
                         },
                         onSettleBalance = { remaining ->
                             onSettleVisitBalance(visit.id, remaining)
@@ -739,7 +831,14 @@ fun ClientProfileScreen(
                 .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Button(
-                onClick = { onStartFromPriorSession(focusedService, matchingAppointment) },
+                onClick = {
+                    onStartFromPriorSession(
+                        focusedService,
+                        matchingAppointment,
+                        "launcher_${client.id}",
+                        lastSameServiceVisit?.id
+                    )
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
@@ -850,12 +949,17 @@ private fun ProfileStatPill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 private fun VisitHistoryCard(
     visit: VisitEntity,
     visitNumber: Int,
+    historyRefKey: String,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenPhoto: () -> Unit,
+    onUseAsReference: () -> Unit,
     onSettleBalance: (Long) -> Unit
 ) {
     val remaining = (visit.totalPrice - visit.paidAmount).coerceAtLeast(0L)
@@ -871,80 +975,101 @@ private fun VisitHistoryCard(
         }
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("visit_history_card_${visit.id}"),
-        shape = RoundedCornerShape(24.dp),
-        color = IvoryCard,
-        border = BorderStroke(1.dp, RoseSandBorder)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    with(sharedTransitionScope) {
+        val cardRefMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "ref_card_$historyRefKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+        )
+        val photoRefMod = if (reduceMotion) Modifier else Modifier.sharedElement(
+            state = rememberSharedContentState(key = "ref_photo_$historyRefKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+        )
+        val titleRefMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "ref_title_$historyRefKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+        )
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(cardRefMod)
+                .testTag("visit_history_card_${visit.id}"),
+            shape = RoundedCornerShape(24.dp),
+            color = IvoryCard,
+            border = BorderStroke(1.dp, RoseSandBorder)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = VelvetDockBg
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = VelvetDockBg
+                        ) {
+                            Text(
+                                text = "مراجعه ${PersianFormatters.toPersianDigits(visitNumber)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                        ServiceCategoryPill(category = visit.serviceCategory)
                         Text(
-                            text = "مراجعه ${PersianFormatters.toPersianDigits(visitNumber)}",
+                            text = visit.jalaliDateLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            color = MauveTaupeText
                         )
                     }
-                    ServiceCategoryPill(category = visit.serviceCategory)
-                    Text(
-                        text = visit.jalaliDateLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MauveTaupeText
+
+                    StatusPill(
+                        text = if (isPaid) "تسویه شد" else "مانده ${PersianFormatters.formatNumber(remaining)}",
+                        containerColor = if (isPaid) SageContainer else CoralAlertContainer,
+                        contentColor = if (isPaid) SageGreen else CoralAlert,
+                        icon = if (isPaid) Icons.Rounded.CheckCircle else Icons.Rounded.CreditCard
                     )
                 }
 
-                StatusPill(
-                    text = if (isPaid) "تسویه شد" else "مانده ${PersianFormatters.formatNumber(remaining)}",
-                    containerColor = if (isPaid) SageContainer else CoralAlertContainer,
-                    contentColor = if (isPaid) SageGreen else CoralAlert,
-                    icon = if (isPaid) Icons.Rounded.CheckCircle else Icons.Rounded.CreditCard
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                if (!visit.photoRef.isNullOrBlank()) {
-                    NailWorkPhoto(
-                        photoRef = visit.photoRef,
-                        contentDescription = visit.serviceTitle,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable(onClick = onOpenPhoto)
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Text(
-                        text = visit.serviceTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = EspressoPlumInk
-                    )
+                    if (!visit.photoRef.isNullOrBlank()) {
+                        NailWorkPhoto(
+                            photoRef = visit.photoRef,
+                            contentDescription = visit.serviceTitle,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .then(photoRefMod)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable(onClick = onOpenPhoto)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = visit.serviceTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = EspressoPlumInk,
+                            modifier = titleRefMod
+                        )
                     if (technicalChips.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1020,37 +1145,71 @@ private fun VisitHistoryCard(
                         )
                     }
 
-                    if (!isPaid) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Surface(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSettleBalance(remaining) }
-                                .testTag("settle_balance_${visit.id}"),
+                                .clickable(onClick = onUseAsReference)
+                                .testTag("start_from_history_visit_${visit.id}"),
                             shape = RoundedCornerShape(12.dp),
-                            color = DeepMulberry
+                            color = RosePetalContainer
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.TaskAlt,
+                                    imageVector = Icons.Rounded.History,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = OnRosePetal,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = "تسویه مانده",
+                                    text = "مرجع امروز",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
+                                    color = OnRosePetal,
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
+                        }
+
+                        if (!isPaid) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSettleBalance(remaining) }
+                                    .testTag("settle_balance_${visit.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = DeepMulberry
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.TaskAlt,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "تسویه",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
         }
     }
 }

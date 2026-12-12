@@ -94,7 +94,7 @@ enum class StudioTab(
         testTag = "nav_tab_clients"
     ),
     FINANCE(
-        label = "مالی",
+        label = "حساب‌ها",
         selectedIcon = Icons.Rounded.AccountBalanceWallet,
         unselectedIcon = Icons.Outlined.AccountBalanceWallet,
         testTag = "nav_tab_finance"
@@ -102,16 +102,14 @@ enum class StudioTab(
 }
 
 /**
- * Signature floating morphing bottom navigation dock + anchored blooming action menu.
- * - Active tab smoothly expands into an organic rose-pearl capsule with spring physics.
- * - The dock pill breathes and resizes smoothly when switching tabs.
- * - Tapping the paired velvet-rose action orb morphs the orb (+ -> x), softly scales back
- *   the dock, and blooms a staggered floating menu directly from the orb's side.
+ * Refined floating capsule dock + anchored blooming action orb menu.
+ * Respects system Reduced Motion gracefully while keeping silk-smooth tactile feedback.
  */
 @Composable
 fun RozetMorphingBottomBarOverlay(
     selectedTab: StudioTab,
     isMenuOpen: Boolean,
+    reduceMotion: Boolean,
     onSelectTab: (StudioTab) -> Unit,
     onToggleMenu: () -> Unit,
     onDismissMenu: () -> Unit,
@@ -125,13 +123,12 @@ fun RozetMorphingBottomBarOverlay(
     }
 
     val scrimAlpha by animateFloatAsState(
-        targetValue = if (isMenuOpen) 0.30f else 0f,
-        animationSpec = tween(durationMillis = 220),
+        targetValue = if (isMenuOpen) 0.28f else 0f,
+        animationSpec = tween(durationMillis = if (reduceMotion) 110 else 210),
         label = "menu_scrim_alpha"
     )
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Warm velvet scrim behind the blooming floating menu
         if (scrimAlpha > 0.01f) {
             Box(
                 modifier = Modifier
@@ -145,7 +142,6 @@ fun RozetMorphingBottomBarOverlay(
             )
         }
 
-        // Bottom Floating Assembly: Anchored Menu + Morphing Capsule Dock + Action Orb
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -154,9 +150,9 @@ fun RozetMorphingBottomBarOverlay(
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.End
         ) {
-            // Anchored Floating Action Menu blooming from right above the Action Orb
             AnchoredActionMenu(
                 expanded = isMenuOpen,
+                reduceMotion = reduceMotion,
                 onRecordVisit = {
                     onDismissMenu()
                     onRecordVisit()
@@ -173,27 +169,26 @@ fun RozetMorphingBottomBarOverlay(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Paired Floating Row: Morphing Capsule Dock + Signature Action Orb
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val dockScale by animateFloatAsState(
-                    targetValue = if (isMenuOpen) 0.94f else 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
+                    targetValue = if (isMenuOpen && !reduceMotion) 0.94f else 1f,
+                    animationSpec = if (reduceMotion) tween(100) else spring(
+                        dampingRatio = 0.80f,
                         stiffness = Spring.StiffnessMedium
                     ),
                     label = "dock_scale"
                 )
                 val dockAlpha by animateFloatAsState(
                     targetValue = if (isMenuOpen) 0.78f else 1f,
-                    animationSpec = tween(180),
+                    animationSpec = tween(if (reduceMotion) 100 else 180),
                     label = "dock_alpha"
                 )
 
-                // Sculpted Velvet Espresso-Plum Morphing Dock
+                // Sculpted Velvet Espresso-Plum Capsule Dock with subtle champagne silk rim
                 Surface(
                     modifier = Modifier
                         .graphicsLayer {
@@ -202,23 +197,33 @@ fun RozetMorphingBottomBarOverlay(
                             alpha = dockAlpha
                         }
                         .shadow(
-                            elevation = 16.dp,
+                            elevation = 18.dp,
                             shape = RoundedCornerShape(34.dp),
-                            ambientColor = VelvetDockBg.copy(alpha = 0.35f),
+                            ambientColor = VelvetDockBg.copy(alpha = 0.30f),
                             spotColor = VelvetDockBg.copy(alpha = 0.42f)
                         ),
                     shape = RoundedCornerShape(34.dp),
                     color = VelvetDockBg,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f))
+                    border = BorderStroke(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                ChampagneGoldContainer.copy(alpha = 0.28f),
+                                Color.White.copy(alpha = 0.08f),
+                                RosePetalContainer.copy(alpha = 0.18f)
+                            )
+                        )
+                    )
                 ) {
                     Row(
                         modifier = Modifier
                             .padding(horizontal = 7.dp, vertical = 7.dp)
                             .animateContentSize(
-                                animationSpec = spring(
-                                    dampingRatio = 0.78f,
-                                    stiffness = 420f
-                                )
+                                animationSpec = if (reduceMotion) {
+                                    tween(110)
+                                } else {
+                                    spring(dampingRatio = 0.80f, stiffness = 410f)
+                                }
                             ),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -227,6 +232,7 @@ fun RozetMorphingBottomBarOverlay(
                             MorphingCapsuleTab(
                                 tab = tab,
                                 selected = tab == selectedTab,
+                                reduceMotion = reduceMotion,
                                 onClick = {
                                     if (isMenuOpen) onDismissMenu()
                                     onSelectTab(tab)
@@ -236,34 +242,34 @@ fun RozetMorphingBottomBarOverlay(
                     }
                 }
 
-                // Signature Velvet-Rose Action Orb (+ -> x)
+                // Paired Signature Velvet-Rose Action Orb (+ -> x)
                 val orbRotation by animateFloatAsState(
                     targetValue = if (isMenuOpen) 45f else 0f,
-                    animationSpec = spring(
-                        dampingRatio = 0.65f,
-                        stiffness = 460f
+                    animationSpec = if (reduceMotion) tween(110) else spring(
+                        dampingRatio = 0.72f,
+                        stiffness = 440f
                     ),
                     label = "orb_rotation"
                 )
                 val orbCornerRadius by animateDpAsState(
                     targetValue = if (isMenuOpen) 18.dp else 29.dp,
-                    animationSpec = spring(
-                        dampingRatio = 0.72f,
-                        stiffness = 440f
+                    animationSpec = if (reduceMotion) tween(110) else spring(
+                        dampingRatio = 0.76f,
+                        stiffness = 430f
                     ),
                     label = "orb_corner"
                 )
                 val orbScale by animateFloatAsState(
-                    targetValue = if (isMenuOpen) 1.05f else 1f,
-                    animationSpec = spring(
-                        dampingRatio = 0.65f,
-                        stiffness = 460f
+                    targetValue = if (isMenuOpen && !reduceMotion) 1.04f else 1f,
+                    animationSpec = if (reduceMotion) tween(100) else spring(
+                        dampingRatio = 0.72f,
+                        stiffness = 440f
                     ),
                     label = "orb_scale"
                 )
 
                 val orbShape = RoundedCornerShape(orbCornerRadius)
-                Box(
+                Surface(
                     modifier = Modifier
                         .size(58.dp)
                         .graphicsLayer {
@@ -271,33 +277,44 @@ fun RozetMorphingBottomBarOverlay(
                             scaleY = orbScale
                         }
                         .shadow(
-                            elevation = 14.dp,
+                            elevation = 16.dp,
                             shape = orbShape,
-                            ambientColor = VelvetMulberry.copy(alpha = 0.45f),
-                            spotColor = VelvetMulberry.copy(alpha = 0.50f)
+                            ambientColor = VelvetMulberry.copy(alpha = 0.42f),
+                            spotColor = VelvetMulberry.copy(alpha = 0.48f)
                         )
                         .clip(orbShape)
-                        .background(
-                            Brush.linearGradient(
-                                colors = if (isMenuOpen) {
-                                    listOf(VelvetDockLight, VelvetDockBg)
-                                } else {
-                                    listOf(VelvetMulberry, DeepMulberry)
-                                }
-                            )
-                        )
                         .clickable(onClick = onToggleMenu)
                         .testTag("quick_action_orb"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = if (isMenuOpen) "بستن منوی ثبت سریع" else "باز کردن منوی ثبت سریع",
-                        tint = if (isMenuOpen) RosePetalContainer else Color.White,
-                        modifier = Modifier
-                            .size(26.dp)
-                            .graphicsLayer { rotationZ = orbRotation }
+                    shape = orbShape,
+                    color = Color.Transparent,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = ChampagneGoldContainer.copy(alpha = if (isMenuOpen) 0.25f else 0.40f)
                     )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = if (isMenuOpen) {
+                                        listOf(VelvetDockLight, VelvetDockBg)
+                                    } else {
+                                        listOf(VelvetMulberry, DeepMulberry)
+                                    }
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = if (isMenuOpen) "بستن منوی ثبت سریع" else "باز کردن منوی ثبت سریع",
+                            tint = if (isMenuOpen) RosePetalContainer else Color.White,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .graphicsLayer { rotationZ = orbRotation }
+                        )
+                    }
                 }
             }
         }
@@ -308,23 +325,24 @@ fun RozetMorphingBottomBarOverlay(
 private fun MorphingCapsuleTab(
     tab: StudioTab,
     selected: Boolean,
+    reduceMotion: Boolean,
     onClick: () -> Unit
 ) {
     val capsuleBg by animateColorAsState(
         targetValue = if (selected) RosePetalContainer else Color.Transparent,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = if (reduceMotion) 100 else 210),
         label = "tab_bg_${tab.name}"
     )
     val contentTint by animateColorAsState(
-        targetValue = if (selected) OnRosePetal else PearlOnDock.copy(alpha = 0.78f),
-        animationSpec = tween(durationMillis = 200),
+        targetValue = if (selected) OnRosePetal else PearlOnDock.copy(alpha = 0.80f),
+        animationSpec = tween(durationMillis = if (reduceMotion) 100 else 190),
         label = "tab_tint_${tab.name}"
     )
     val horizontalPad by animateDpAsState(
         targetValue = if (selected) 16.dp else 13.dp,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 440f
+        animationSpec = if (reduceMotion) tween(100) else spring(
+            dampingRatio = 0.80f,
+            stiffness = 430f
         ),
         label = "tab_pad_${tab.name}"
     )
@@ -351,20 +369,14 @@ private fun MorphingCapsuleTab(
             )
             AnimatedVisibility(
                 visible = selected,
-                enter = expandHorizontally(
-                    animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = 430f
-                    ),
+                enter = if (reduceMotion) fadeIn(tween(100)) else expandHorizontally(
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f),
                     expandFrom = Alignment.Start
-                ) + fadeIn(animationSpec = tween(170)),
-                exit = shrinkHorizontally(
-                    animationSpec = spring(
-                        dampingRatio = 0.85f,
-                        stiffness = 480f
-                    ),
+                ) + fadeIn(animationSpec = tween(160)),
+                exit = if (reduceMotion) fadeOut(tween(80)) else shrinkHorizontally(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
                     shrinkTowards = Alignment.Start
-                ) + fadeOut(animationSpec = tween(120))
+                ) + fadeOut(animationSpec = tween(110))
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Spacer(modifier = Modifier.width(7.dp))
@@ -373,7 +385,8 @@ private fun MorphingCapsuleTab(
                         style = MaterialTheme.typography.labelLarge,
                         color = contentTint,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -384,6 +397,7 @@ private fun MorphingCapsuleTab(
 @Composable
 private fun AnchoredActionMenu(
     expanded: Boolean,
+    reduceMotion: Boolean,
     onRecordVisit: () -> Unit,
     onNewAppointment: () -> Unit,
     onNewClient: () -> Unit
@@ -394,9 +408,10 @@ private fun AnchoredActionMenu(
     ) {
         FloatingMenuOptionPill(
             visible = expanded,
+            reduceMotion = reduceMotion,
             staggerOrder = 2,
             title = "مشتری جدید",
-            subtitle = "ساخت پرونده و یادداشت ناخن",
+            subtitle = "ساخت پرونده مشترک ناخن و رنگ مو",
             icon = Icons.Rounded.PersonAddAlt1,
             iconBg = ChampagneGoldContainer,
             iconTint = OnChampagneGold,
@@ -406,9 +421,10 @@ private fun AnchoredActionMenu(
         )
         FloatingMenuOptionPill(
             visible = expanded,
+            reduceMotion = reduceMotion,
             staggerOrder = 1,
             title = "نوبت جدید",
-            subtitle = "افزودن به برنامه امروز یا فردا",
+            subtitle = "ثبت نوبت امروز یا فردا همراه با بیعانه",
             icon = Icons.Rounded.CalendarMonth,
             iconBg = RosePetalContainer,
             iconTint = VelvetMulberry,
@@ -418,9 +434,10 @@ private fun AnchoredActionMenu(
         )
         FloatingMenuOptionPill(
             visible = expanded,
+            reduceMotion = reduceMotion,
             staggerOrder = 0,
-            title = "ثبت مراجعه و پرداخت",
-            subtitle = "افزودن به تاریخچه بدون بازنویسی",
+            title = "برگهٔ تازهٔ مراجعه",
+            subtitle = "ثبت سریع مراجعه و پرداخت (حتی بدون نوبت)",
             icon = Icons.Rounded.AutoAwesome,
             iconBg = VelvetMulberry,
             iconTint = Color.White,
@@ -434,6 +451,7 @@ private fun AnchoredActionMenu(
 @Composable
 private fun FloatingMenuOptionPill(
     visible: Boolean,
+    reduceMotion: Boolean,
     staggerOrder: Int,
     title: String,
     subtitle: String,
@@ -446,20 +464,20 @@ private fun FloatingMenuOptionPill(
 ) {
     val progress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = if (visible) {
-            spring(
-                dampingRatio = 0.72f,
-                stiffness = (520f - staggerOrder * 85f).coerceAtLeast(300f)
+        animationSpec = when {
+            reduceMotion -> tween(durationMillis = 100)
+            visible -> spring(
+                dampingRatio = 0.76f,
+                stiffness = (510f - staggerOrder * 80f).coerceAtLeast(310f)
             )
-        } else {
-            tween(durationMillis = 140)
+            else -> tween(durationMillis = 135)
         },
         label = "floating_item_$staggerOrder"
     )
 
     if (progress > 0.02f) {
-        val translationYOffset = (1f - progress) * (26f + staggerOrder * 14f)
-        val scale = 0.84f + (0.16f * progress)
+        val translationYOffset = if (reduceMotion) 0f else (1f - progress) * (22f + staggerOrder * 12f)
+        val scale = if (reduceMotion) 1f else 0.88f + (0.12f * progress)
 
         Surface(
             modifier = Modifier
@@ -468,14 +486,13 @@ private fun FloatingMenuOptionPill(
                     scaleX = scale
                     scaleY = scale
                     translationY = translationYOffset
-                    // In RTL, End is left (x=0f); anchor bloom near the orb corner
                     transformOrigin = TransformOrigin(0.15f, 1f)
                 }
                 .shadow(
-                    elevation = if (highlighted) 14.dp else 10.dp,
+                    elevation = if (highlighted) 16.dp else 10.dp,
                     shape = RoundedCornerShape(24.dp),
                     ambientColor = VelvetDockBg.copy(alpha = 0.22f),
-                    spotColor = VelvetDockBg.copy(alpha = 0.26f)
+                    spotColor = VelvetDockBg.copy(alpha = 0.28f)
                 )
                 .clip(RoundedCornerShape(24.dp))
                 .clickable(enabled = visible, onClick = onClick)
@@ -484,7 +501,7 @@ private fun FloatingMenuOptionPill(
             color = if (highlighted) VelvetDockBg else IvoryCard,
             border = BorderStroke(
                 1.dp,
-                if (highlighted) ChampagneGold.copy(alpha = 0.45f) else RoseSandBorder
+                if (highlighted) ChampagneGold.copy(alpha = 0.48f) else RoseSandBorder
             )
         ) {
             Row(

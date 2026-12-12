@@ -44,12 +44,6 @@ data class ClientDetail(
     val galleryItems: List<VisitEntity>
         get() = visits.filter { !it.photoRef.isNullOrBlank() }
 
-    val latestNailVisit: VisitEntity?
-        get() = visits.firstOrNull { it.isCompleted && it.serviceCategory == ServiceCategory.NAIL }
-
-    val latestHairColorVisit: VisitEntity?
-        get() = visits.firstOrNull { it.isCompleted && it.serviceCategory == ServiceCategory.HAIR_COLOR }
-
     fun latestCompletedVisitFor(category: String): VisitEntity? =
         visits.firstOrNull { it.isCompleted && it.serviceCategory == category }
 
@@ -94,8 +88,11 @@ data class FreshVisitSubmission(
 
 class RozetRepository(private val dao: RozetDao) {
 
-    suspend fun ensureSeeded() {
-        RozetDatabase.seedSampleStudioDataIfEmpty(dao)
+    /**
+     * Only invoked on an isolated Demo Mode repository — NEVER on the real studio ledger!
+     */
+    suspend fun seedDemoDataIfEmpty() {
+        RozetDatabase.seedDemoData(dao)
     }
 
     val allClients: Flow<List<ClientEntity>> = dao.observeClients()
@@ -165,11 +162,6 @@ class RozetRepository(private val dao: RozetDao) {
         }
     }
 
-    fun observeLatestCompletedVisitForService(
-        clientId: Long,
-        serviceCategory: String
-    ): Flow<VisitEntity?> = dao.observeLatestCompletedVisitForService(clientId, serviceCategory)
-
     val allVisits: Flow<List<VisitEntity>> = dao.observeAllVisits()
 
     val allAppointments: Flow<List<AppointmentEntity>> = dao.observeAllAppointments()
@@ -206,10 +198,12 @@ class RozetRepository(private val dao: RozetDao) {
         }
     }
 
-    suspend fun recordVisitAndPayment(submission: FreshVisitSubmission): Long {
-        val now = System.currentTimeMillis()
-        val jalali = PersianFormatters.jalaliDateWithYear(0)
-        val todayKey = PersianFormatters.todayDateKey()
+    suspend fun recordVisitAndPayment(
+        submission: FreshVisitSubmission,
+        visitDateKey: String = PersianFormatters.todayDateKey(),
+        visitJalaliLabel: String = PersianFormatters.jalaliDateWithYear(0),
+        visitTimestamp: Long = System.currentTimeMillis()
+    ): Long {
         val sanitizedTotal = submission.totalPrice.coerceAtLeast(0L)
         val sanitizedPaidToday = submission.paidToday.coerceAtLeast(0L)
 
@@ -234,8 +228,8 @@ class RozetRepository(private val dao: RozetDao) {
             visit = VisitEntity(
                 clientId = submission.clientId,
                 appointmentId = submission.appointmentId,
-                visitDateTimestamp = now,
-                jalaliDateLabel = jalali,
+                visitDateTimestamp = visitTimestamp,
+                jalaliDateLabel = visitJalaliLabel,
                 serviceCategory = submission.serviceCategory,
                 serviceTitle = submission.serviceTitle.trim(),
                 nailFormulaNote = compiledSummaryNote,
@@ -253,10 +247,10 @@ class RozetRepository(private val dao: RozetDao) {
                 paymentStatus = PaymentStatus.compute(sanitizedTotal, sanitizedPaidToday),
                 clientSubmissionKey = submission.submissionKey,
                 isCompleted = true,
-                createdAt = now
+                createdAt = visitTimestamp
             ),
             paidToday = sanitizedPaidToday,
-            dateKey = todayKey,
+            dateKey = visitDateKey,
             paymentNote = submission.paymentNote.trim()
         )
     }
@@ -271,10 +265,14 @@ class RozetRepository(private val dao: RozetDao) {
         estimatedPrice: Long,
         depositAmount: Long,
         depositMethod: String,
-        note: String
+        note: String,
+        depositReceivedDateKey: String = PersianFormatters.todayDateKey(),
+        depositReceivedJalaliLabel: String = PersianFormatters.jalaliDateWithYear(0),
+        depositReceivedTimestamp: Long = System.currentTimeMillis()
     ): Long {
-        return dao.insertAppointment(
-            AppointmentEntity(
+        val cleanDeposit = depositAmount.coerceAtLeast(0L)
+        return dao.createAppointmentWithDeposit(
+            appointment = AppointmentEntity(
                 clientId = clientId,
                 dateKey = dateKey,
                 jalaliDateLabel = jalaliDateLabel,
@@ -282,11 +280,14 @@ class RozetRepository(private val dao: RozetDao) {
                 serviceCategory = serviceCategory,
                 serviceTitle = serviceTitle.trim(),
                 estimatedPrice = estimatedPrice,
-                depositAmount = depositAmount.coerceAtLeast(0L),
+                depositAmount = cleanDeposit,
                 depositMethod = depositMethod,
+                depositReceivedDateKey = if (cleanDeposit > 0L) depositReceivedDateKey else null,
+                depositReceivedJalaliLabel = if (cleanDeposit > 0L) depositReceivedJalaliLabel else null,
                 note = note.trim(),
                 status = AppointmentStatus.SCHEDULED
-            )
+            ),
+            depositReceivedTimestamp = depositReceivedTimestamp
         )
     }
 

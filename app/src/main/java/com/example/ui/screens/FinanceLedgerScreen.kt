@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -46,6 +49,7 @@ import com.example.data.local.PaymentMethod
 import com.example.data.local.VisitEntity
 import com.example.data.repository.PaymentWithClient
 import com.example.data.repository.PendingDepositItem
+import com.example.ui.components.DemoModeBanner
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
@@ -62,18 +66,25 @@ import com.example.ui.theme.RoseSandBorder
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.StudioMotionSpecs
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun FinanceLedgerScreen(
     payments: List<PaymentWithClient>,
     pendingDeposits: List<PendingDepositItem>,
     allVisits: List<VisitEntity>,
     selectedMethodFilter: String?,
+    isDemoMode: Boolean,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onSelectMethodFilter: (String?) -> Unit,
-    onOpenClientProfile: (Long) -> Unit,
+    onOpenClientProfile: (clientId: Long, sourceCardKey: String) -> Unit,
+    onExitDemoMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val todayKey = remember { PersianFormatters.todayDateKey() }
@@ -115,15 +126,21 @@ fun FinanceLedgerScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (isDemoMode) {
+            item(key = "demo_banner") {
+                DemoModeBanner(onExitDemoMode = onExitDemoMode)
+            }
+        }
+
         item(key = "finance_header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "گزارش درآمد، بیعانه‌ها و تسویه‌ها",
+                    text = "گزارش دریافتی‌ها بر اساس تاریخ واقعی پرداخت",
                     style = MaterialTheme.typography.labelLarge,
                     color = VelvetMulberry
                 )
                 Text(
-                    text = "دفتر مالی استودیو",
+                    text = "دفتر حساب‌های استودیو",
                     style = MaterialTheme.typography.headlineMedium,
                     color = EspressoPlumInk
                 )
@@ -237,7 +254,7 @@ fun FinanceLedgerScreen(
             }
         }
 
-        // Open appointment deposits waiting to be applied once upon completion
+        // Open appointment deposits already logged under their REAL receipt date (deducted once on visit day)
         if (pendingDeposits.isNotEmpty()) {
             item(key = "pending_deposits_card") {
                 Surface(
@@ -255,12 +272,19 @@ fun FinanceLedgerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "بیعانه‌های نوبت‌های باز",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = OnChampagneGold,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "بیعانه‌های نوبت‌های باز",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = OnChampagneGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "به تاریخ دریافت در دفتر ثبت شده‌اند و هنگام مراجعه فقط از مانده کسر می‌شوند",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MauveTaupeText
+                                )
+                            }
                             Text(
                                 text = PersianFormatters.formatToman(pendingDepositTotal),
                                 style = MaterialTheme.typography.labelLarge,
@@ -269,11 +293,14 @@ fun FinanceLedgerScreen(
                             )
                         }
                         pendingDeposits.forEach { dep ->
+                            val receiptJalali = dep.appointment.depositReceivedJalaliLabel ?: dep.appointment.jalaliDateLabel
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onOpenClientProfile(dep.appointment.clientId) }
+                                    .clickable {
+                                        onOpenClientProfile(dep.appointment.clientId, "deposit_${dep.appointment.id}")
+                                    }
                                     .padding(vertical = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
@@ -285,7 +312,7 @@ fun FinanceLedgerScreen(
                                         color = EspressoPlumInk
                                     )
                                     Text(
-                                        text = "${dep.appointment.jalaliDateLabel} • ساعت ${PersianFormatters.toPersianDigits(dep.appointment.timeSlot)}",
+                                        text = "دریافت: $receiptJalali • نوبت: ${dep.appointment.jalaliDateLabel} (${PersianFormatters.toPersianDigits(dep.appointment.timeSlot)})",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MauveTaupeText
                                     )
@@ -375,11 +402,46 @@ fun FinanceLedgerScreen(
             }
         }
 
-        items(filteredPayments, key = { it.payment.id }) { item ->
-            PaymentLedgerCard(
-                item = item,
-                onClick = { onOpenClientProfile(item.payment.clientId) }
-            )
+        if (filteredPayments.isEmpty()) {
+            item(key = "empty_finance") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = IvoryCard,
+                    border = BorderStroke(1.dp, RoseSandBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "هنوز دریافتی در این بخش ثبت نشده است",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = EspressoPlumInk
+                        )
+                        Text(
+                            text = "بیعانه‌ها در تاریخ دریافت و پرداختی‌های مراجعه در تاریخ انجام خدمت اینجا ثبت می‌شوند.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MauveTaupeText
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filteredPayments, key = { it.payment.id }) { item ->
+                val paymentCardKey = "payment_${item.payment.id}"
+                PaymentLedgerCard(
+                    item = item,
+                    cardKey = paymentCardKey,
+                    reduceMotion = reduceMotion,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    onClick = { onOpenClientProfile(item.payment.clientId, paymentCardKey) }
+                )
+            }
         }
     }
 }
@@ -433,9 +495,14 @@ private fun PaymentMethodBarRow(
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun PaymentLedgerCard(
     item: PaymentWithClient,
+    cardKey: String,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onClick: () -> Unit
 ) {
     val payment = item.payment
@@ -445,82 +512,104 @@ private fun PaymentLedgerCard(
         else -> Icons.Rounded.Payments
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
-            .testTag("payment_card_${payment.id}"),
-        shape = RoundedCornerShape(22.dp),
-        color = IvoryCard,
-        border = BorderStroke(1.dp, RoseSandBorder)
-    ) {
-        Row(
+    with(sharedTransitionScope) {
+        val cardSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "card_container_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+        )
+        val photoSharedMod = if (reduceMotion) Modifier else Modifier.sharedElement(
+            state = rememberSharedContentState(key = "client_photo_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+        )
+        val nameSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "client_name_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+        )
+
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .then(cardSharedMod)
+                .clip(RoundedCornerShape(22.dp))
+                .clickable(onClick = onClick)
+                .testTag("payment_card_${payment.id}"),
+            shape = RoundedCornerShape(22.dp),
+            color = IvoryCard,
+            border = BorderStroke(1.dp, RoseSandBorder)
         ) {
-            NailWorkPhoto(
-                photoRef = item.clientPhotoRef,
-                contentDescription = item.clientName,
+            Row(
                 modifier = Modifier
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(15.dp))
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                NailWorkPhoto(
+                    photoRef = item.clientPhotoRef,
+                    contentDescription = item.clientName,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .then(photoSharedMod)
+                        .clip(RoundedCornerShape(15.dp))
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = item.clientName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = EspressoPlumInk,
+                            modifier = nameSharedMod
+                        )
+                        if (payment.isDeposit) {
+                            StatusPill(
+                                text = "بیعانه",
+                                containerColor = ChampagneGoldContainer,
+                                contentColor = OnChampagneGold
+                            )
+                        }
+                    }
+                    Text(
+                        text = payment.serviceLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MauveTaupeText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "تاریخ دریافت: ${payment.jalaliDateLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MauveTaupeText
+                    )
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = item.clientName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = EspressoPlumInk
+                        text = PersianFormatters.formatToman(payment.amount),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (payment.isDeposit) OnChampagneGold else SageGreen,
+                        fontWeight = FontWeight.Bold
                     )
-                    if (payment.isDeposit) {
-                        StatusPill(
-                            text = "بیعانه",
-                            containerColor = ChampagneGoldContainer,
-                            contentColor = OnChampagneGold
-                        )
-                    }
+                    StatusPill(
+                        text = PaymentMethod.label(payment.method),
+                        containerColor = SoftBlushSurface,
+                        contentColor = EspressoPlumInk,
+                        icon = methodIcon
+                    )
                 }
-                Text(
-                    text = payment.serviceLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MauveTaupeText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = payment.jalaliDateLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MauveTaupeText
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = PersianFormatters.formatToman(payment.amount),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (payment.isDeposit) OnChampagneGold else SageGreen,
-                    fontWeight = FontWeight.Bold
-                )
-                StatusPill(
-                    text = PaymentMethod.label(payment.method),
-                    containerColor = SoftBlushSurface,
-                    contentColor = EspressoPlumInk,
-                    icon = methodIcon
-                )
             }
         }
     }

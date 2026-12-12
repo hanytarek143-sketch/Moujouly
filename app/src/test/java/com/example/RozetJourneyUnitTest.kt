@@ -26,36 +26,88 @@ import org.junit.Test
 import java.io.File
 
 /**
- * End-to-end JVM verification of all 4 core Rozet Studio journeys using real
- * RozetRepository + real RozetDao transactional logic:
- * 1. Nail Repair (with prior session reference + single-use deposit)
- * 2. Hair Color (shared client profile returning same-service reference + unpaid partial flow)
- * 3. Client with NO prior history + Walk-in client with NO appointment
- * 4. Repeat/double submission idempotency (no duplicate visits, payments, or double-counted deposits)
- * 5. Private photo file persistence across restarts
+ * Comprehensive JVM verification of Rozet Studio's real repository + real RozetDao transactions:
+ * 1. Real Studio Ledger starts strictly clean (0 demo records) and stays isolated from Demo Mode.
+ * 2. Cash-basis deposit accounting: deposit received 2 days ago appears ONLY under 2 days ago,
+ *    never re-counted as revenue on visit day, and deducts from visit balance strictly ONCE.
+ * 3. Same-day deposit + visit completion adds up cleanly without double counting.
+ * 4. Hair Color shared profile with prior deposit + paidToday = 0 adds 0 to visit-day revenue.
+ * 5. Deposit exceeding total visit price clamps remaining balance to 0 (PAID) cleanly.
+ * 6. No-history client, walk-in without appointment, rapid triple-tap idempotency, and private photo persistence.
  */
 class RozetJourneyUnitTest {
 
     @Test
-    fun nailRepair_priorReference_singleUseDeposit_and_historyPreserved() = runBlocking {
+    fun realLedger_startsEmpty_and_neverPollutedByOptionalDemoMode() = runBlocking {
+        val realDao = InMemoryRozetDao()
+        val realRepo = RozetRepository(realDao)
+
+        // Real ledger must start completely clean (NO auto-seeded demo data!)
+        assertEquals(0, realRepo.allClients.first().size)
+        assertEquals(0, realRepo.allAppointments.first().size)
+        assertEquals(0, realRepo.allVisits.first().size)
+        assertEquals(0, realRepo.paymentsWithClients.first().size)
+
+        // Enter isolated Demo Mode (separate DAO/DB) and seed demo data
+        val demoDao = InMemoryRozetDao()
+        val demoRepo = RozetRepository(demoDao)
+        demoRepo.seedDemoDataIfEmpty()
+        assertTrue(demoRepo.allClients.first().isNotEmpty())
+        assertTrue(demoRepo.allAppointments.first().isNotEmpty())
+
+        // Real ledger MUST still remain 100% untouched
+        assertEquals(0, realRepo.allClients.first().size)
+        assertEquals(0, realRepo.allAppointments.first().size)
+        assertEquals(0, realRepo.allVisits.first().size)
+        assertEquals(0, realRepo.paymentsWithClients.first().size)
+
+        // User adds a real client -> exists ONLY in real ledger, never mixed with demo clients
+        val realClientId = realRepo.addClient(
+            fullName = "مریم احمدی",
+            phone = "۰۹۱۲۱۱۱۲۲۳۳",
+            preferredStyle = "لمینت نود",
+            nailShape = "بادامی",
+            formulaNotes = "بیس شیری",
+            hairFormulaNotes = "",
+            allergyNote = "",
+            isVip = false
+        )
+        assertEquals(1, realRepo.allClients.first().size)
+        assertEquals(realClientId, realRepo.allClients.first().first().id)
+        assertEquals("مریم احمدی", realRepo.allClients.first().first().fullName)
+    }
+
+    @Test
+    fun depositReceivedOnEarlierDate_loggedOnReceiptDate_and_notDoubleCountedOnVisitDay() = runBlocking {
         val dao = InMemoryRozetDao()
         val repo = RozetRepository(dao)
-        repo.ensureSeeded()
+        repo.seedDemoDataIfEmpty()
 
-        val todayAppts = repo.observeAppointmentsForDate(PersianFormatters.todayDateKey()).first()
-        val niloofarAppt = todayAppts.first { it.client.fullName == "نیلوفر کریمی" }
-        assertEquals(ServiceCategory.NAIL, niloofarAppt.appointment.serviceCategory)
+        val todayKey = PersianFormatters.todayDateKey()
+        val twoDaysAgoKey = PersianFormatters.offsetDateKey(-2)
+
+        // Before completing Niloofar's visit:
+        // - Today's revenue = 580,000 (Mahsa) + 250,000 (Negar's deposit received TODAY for tomorrow) = 830,000
+        // - Niloofar's 200,000 deposit was received 2 DAYS AGO -> must be under twoDaysAgoKey, NOT todayKey!
+        val paymentsBefore = repo.paymentsWithClients.first()
+        val todayRevenueBefore = paymentsBefore.filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
+        val twoDaysAgoRevenueBefore = paymentsBefore.filter { it.payment.dateKey == twoDaysAgoKey }.sumOf { it.payment.amount }
+        assertEquals(830_000L, todayRevenueBefore)
+        assertEquals(200_000L, twoDaysAgoRevenueBefore)
+
+        val niloofarAppt = repo.observeAppointmentsForDate(todayKey).first()
+            .first { it.client.fullName == "نیلوفر کریمی" }
         assertEquals(200_000L, niloofarAppt.appointment.depositAmount)
+        assertEquals(twoDaysAgoKey, niloofarAppt.appointment.depositReceivedDateKey)
         assertNotNull(niloofarAppt.lastSameServiceVisit)
 
-        val beforeDetail = repo.observeClientDetail(niloofarAppt.client.id).first()!!
-        assertEquals(2, beforeDetail.visits.size)
-        val priorIds = beforeDetail.visits.map { it.id }.toSet()
+        val priorVisitIds = repo.observeClientDetail(niloofarAppt.client.id).first()!!.visits.map { it.id }.toSet()
+        assertEquals(2, priorVisitIds.size)
 
-        // Record new Nail visit: total 700,000; deposit 200,000 applied once; paidToday 500,000
+        // Record Niloofar's Nail visit today: total 700,000, prior deposit 200,000 deducted once, paidToday 500,000
         val newVisitId = repo.recordVisitAndPayment(
             FreshVisitSubmission(
-                submissionKey = "nail-submit-1",
+                submissionKey = "nail-cash-basis-1",
                 clientId = niloofarAppt.client.id,
                 appointmentId = niloofarAppt.appointment.id,
                 serviceCategory = ServiceCategory.NAIL,
@@ -63,16 +115,25 @@ class RozetJourneyUnitTest {
                 nailShape = "بادامی متوسط",
                 nailBaseMaterial = "رابر بیس هلویی ۱۲ + لمینت",
                 nailDesignCode = "فرنچ سفید صدفی + کروم مرواریدی",
-                photoRef = null, // Prior photo was reference only; not auto-copied
+                photoRef = null,
                 totalPrice = 700_000L,
                 paidToday = 500_000L,
                 paymentMethod = PaymentMethod.CARD_POS
             )
         )
 
+        val paymentsAfter = repo.paymentsWithClients.first()
+        val todayRevenueAfter = paymentsAfter.filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
+        val twoDaysAgoRevenueAfter = paymentsAfter.filter { it.payment.dateKey == twoDaysAgoKey }.sumOf { it.payment.amount }
+
+        // CRITICAL CHECK: Today's revenue must increase by STRICTLY 500,000 (NOT 700,000)!
+        assertEquals(todayRevenueBefore + 500_000L, todayRevenueAfter)
+        // Original 200,000 deposit MUST remain on twoDaysAgoKey untouched!
+        assertEquals(200_000L, twoDaysAgoRevenueAfter)
+
         val afterDetail = repo.observeClientDetail(niloofarAppt.client.id).first()!!
         assertEquals(3, afterDetail.visits.size)
-        assertTrue(afterDetail.visits.map { it.id }.containsAll(priorIds))
+        assertTrue(afterDetail.visits.map { it.id }.containsAll(priorVisitIds))
 
         val createdVisit = afterDetail.visits.first { it.id == newVisitId }
         assertEquals(200_000L, createdVisit.depositApplied)
@@ -80,17 +141,20 @@ class RozetJourneyUnitTest {
         assertEquals(PaymentStatus.PAID, createdVisit.paymentStatus)
         assertNull(createdVisit.photoRef)
 
-        // Deposit payment + today's payment should total 700,000 for this visit
-        val visitPayments = afterDetail.payments.filter { it.visitId == newVisitId }
-        assertEquals(2, visitPayments.size)
-        assertEquals(200_000L, visitPayments.first { it.isDeposit }.amount)
-        assertEquals(500_000L, visitPayments.first { !it.isDeposit }.amount)
+        // Both the original deposit (linked to newVisitId on twoDaysAgoKey) and today's 500k payment exist cleanly
+        val linkedPayments = afterDetail.payments.filter { it.visitId == newVisitId }
+        assertEquals(2, linkedPayments.size)
+        val depositPayment = linkedPayments.first { it.isDeposit }
+        val visitDayPayment = linkedPayments.first { !it.isDeposit }
+        assertEquals(200_000L, depositPayment.amount)
+        assertEquals(twoDaysAgoKey, depositPayment.dateKey)
+        assertEquals(500_000L, visitDayPayment.amount)
+        assertEquals(todayKey, visitDayPayment.dateKey)
 
-        // Attempting to submit AGAIN for the same appointment (even with a new key) must NOT
-        // duplicate the visit or apply the deposit a second time
+        // Re-submitting for the same appointment even with a DIFFERENT submissionKey must NOT duplicate anything
         val retryId = repo.recordVisitAndPayment(
             FreshVisitSubmission(
-                submissionKey = "nail-submit-second-attempt-different-key",
+                submissionKey = "nail-cash-basis-retry-different-key",
                 clientId = niloofarAppt.client.id,
                 appointmentId = niloofarAppt.appointment.id,
                 serviceCategory = ServiceCategory.NAIL,
@@ -102,19 +166,94 @@ class RozetJourneyUnitTest {
         )
         assertEquals(newVisitId, retryId)
         assertEquals(3, repo.observeClientDetail(niloofarAppt.client.id).first()!!.visits.size)
-        assertEquals(2, repo.observeClientDetail(niloofarAppt.client.id).first()!!.payments.count { it.visitId == newVisitId })
+        assertEquals(todayRevenueAfter, repo.paymentsWithClients.first().filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount })
     }
 
     @Test
-    fun hairColor_sharedProfile_selectsSameServiceReference_and_doesNotDefaultFullPayment() = runBlocking {
+    fun sameDayDeposit_and_visitPayment_sumAccuratelyWithoutDoubleCounting() = runBlocking {
         val dao = InMemoryRozetDao()
         val repo = RozetRepository(dao)
-        repo.ensureSeeded()
 
-        val todayAppts = repo.observeAppointmentsForDate(PersianFormatters.todayDateKey()).first()
-        val taranehHairAppt = todayAppts.first { it.client.fullName == "ترانه شریفی" }
+        val todayKey = PersianFormatters.todayDateKey()
+        val todayJalali = PersianFormatters.jalaliDateWithYear(0)
+        val clientId = repo.addClient(
+            fullName = "پریسا نادری",
+            phone = "۰۹۱۲۹۹۹۸۸۷۷",
+            preferredStyle = "ژلیش هلویی",
+            nailShape = "بیضی",
+            formulaNotes = "",
+            hairFormulaNotes = "",
+            allergyNote = "",
+            isVip = false
+        )
+
+        // Book today's appointment with 150,000 deposit received TODAY
+        val apptId = repo.addAppointment(
+            clientId = clientId,
+            dateKey = todayKey,
+            jalaliDateLabel = todayJalali,
+            timeSlot = "14:00",
+            serviceCategory = ServiceCategory.NAIL,
+            serviceTitle = "ترمیم ناخن",
+            estimatedPrice = 600_000L,
+            depositAmount = 150_000L,
+            depositMethod = PaymentMethod.CARD_TRANSFER,
+            note = "",
+            depositReceivedDateKey = todayKey,
+            depositReceivedJalaliLabel = todayJalali
+        )
+
+        // Immediately after booking, today's cash ledger shows 150,000
+        assertEquals(
+            150_000L,
+            repo.paymentsWithClients.first().filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
+        )
+
+        // Complete the visit later today with remaining 450,000
+        val visitId = repo.recordVisitAndPayment(
+            FreshVisitSubmission(
+                submissionKey = "same-day-deposit-1",
+                clientId = clientId,
+                appointmentId = apptId,
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "ترمیم ناخن",
+                totalPrice = 600_000L,
+                paidToday = 450_000L,
+                paymentMethod = PaymentMethod.CARD_POS
+            )
+        )
+
+        // Today's total cash collected = 150,000 + 450,000 = 600,000 (no double-counting!)
+        val todayPayments = repo.paymentsWithClients.first().filter { it.payment.dateKey == todayKey }
+        assertEquals(2, todayPayments.size)
+        assertEquals(600_000L, todayPayments.sumOf { it.payment.amount })
+        val visit = repo.observeClientDetail(clientId).first()!!.visits.first { it.id == visitId }
+        assertEquals(150_000L, visit.depositApplied)
+        assertEquals(600_000L, visit.paidAmount)
+        assertEquals(PaymentStatus.PAID, visit.paymentStatus)
+    }
+
+    @Test
+    fun hairColor_priorDepositYesterday_and_zeroPaidToday_addsZeroToTodayRevenue() = runBlocking {
+        val dao = InMemoryRozetDao()
+        val repo = RozetRepository(dao)
+        repo.seedDemoDataIfEmpty()
+
+        val todayKey = PersianFormatters.todayDateKey()
+        val yesterdayKey = PersianFormatters.offsetDateKey(-1)
+
+        val todayRevenueBefore = repo.paymentsWithClients.first()
+            .filter { it.payment.dateKey == todayKey }
+            .sumOf { it.payment.amount }
+        val yesterdayRevenueBefore = repo.paymentsWithClients.first()
+            .filter { it.payment.dateKey == yesterdayKey }
+            .sumOf { it.payment.amount }
+        assertEquals(300_000L, yesterdayRevenueBefore)
+
+        val taranehHairAppt = repo.observeAppointmentsForDate(todayKey).first()
+            .first { it.client.fullName == "ترانه شریفی" }
         assertEquals(ServiceCategory.HAIR_COLOR, taranehHairAppt.appointment.serviceCategory)
-        assertEquals(300_000L, taranehHairAppt.appointment.depositAmount)
+        assertEquals(yesterdayKey, taranehHairAppt.appointment.depositReceivedDateKey)
 
         val detailBefore = repo.observeClientDetail(taranehHairAppt.client.id).first()!!
         val lastNail = detailBefore.latestCompletedVisitFor(ServiceCategory.NAIL)
@@ -122,12 +261,11 @@ class RozetJourneyUnitTest {
         assertNotNull(lastNail)
         assertNotNull(lastHair)
         assertTrue(lastHair!!.hairColorFormula.contains("۷.۱"))
-        assertTrue(lastNail!!.nailShape.contains("بادامی"))
 
-        // Submit Hair Color visit with paidToday = 0 (user did NOT pay today; only 300,000 deposit applies)
+        // Record Hair Color visit with paidToday = 0 (no default full payment)
         val hairVisitId = repo.recordVisitAndPayment(
             FreshVisitSubmission(
-                submissionKey = "hair-submit-1",
+                submissionKey = "hair-zero-paid-today",
                 clientId = taranehHairAppt.client.id,
                 appointmentId = taranehHairAppt.appointment.id,
                 serviceCategory = ServiceCategory.HAIR_COLOR,
@@ -143,28 +281,93 @@ class RozetJourneyUnitTest {
             )
         )
 
+        // Today's revenue must remain unchanged (0 added today); yesterday's 300k stays on yesterdayKey
+        assertEquals(
+            todayRevenueBefore,
+            repo.paymentsWithClients.first().filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
+        )
+        assertEquals(
+            300_000L,
+            repo.paymentsWithClients.first().filter { it.payment.dateKey == yesterdayKey }.sumOf { it.payment.amount }
+        )
+
         val detailAfter = repo.observeClientDetail(taranehHairAppt.client.id).first()!!
-        assertEquals(3, detailAfter.visits.size) // 1 prior Nail + 1 prior Hair + 1 new Hair
         val newHair = detailAfter.visits.first { it.id == hairVisitId }
         assertEquals(300_000L, newHair.depositApplied)
         assertEquals(300_000L, newHair.paidAmount)
         assertEquals(PaymentStatus.PARTIAL, newHair.paymentStatus)
         assertEquals(1_250_000L, newHair.totalPrice - newHair.paidAmount)
-        // Only the deposit payment row should exist for this visit (0 paidToday creates no 0-amount payment)
-        val newHairPayments = detailAfter.payments.filter { it.visitId == hairVisitId }
-        assertEquals(1, newHairPayments.size)
-        assertTrue(newHairPayments.first().isDeposit)
+
+        // Pending deposits should no longer include Taraneh's completed appointment
+        assertTrue(repo.pendingDeposits.first().none { it.appointment.id == taranehHairAppt.appointment.id })
     }
 
     @Test
-    fun noPriorHistory_and_walkInWithoutAppointment_and_rapidDoubleTapIdempotency() = runBlocking {
+    fun depositExceedingTotalPrice_marksPaidCleanly_and_neverCreatesDuplicateLedgerRow() = runBlocking {
         val dao = InMemoryRozetDao()
         val repo = RozetRepository(dao)
-        repo.ensureSeeded()
 
-        // 1. Sara Mahmoudi — 0 prior visits
-        val clients = repo.allClients.first()
-        val sara = clients.first { it.fullName == "سارا محمودی" }
+        val threeDaysAgoKey = PersianFormatters.offsetDateKey(-3)
+        val threeDaysAgoJalali = PersianFormatters.jalaliDateWithYear(-3)
+        val todayKey = PersianFormatters.todayDateKey()
+        val todayJalali = PersianFormatters.jalaliDateWithYear(0)
+
+        val clientId = repo.addClient(
+            fullName = "الناز کریمی",
+            phone = "۰۹۱۳۴۴۴۵۵۶۶",
+            preferredStyle = "ژلیش ساده",
+            nailShape = "کوتاه",
+            formulaNotes = "",
+            hairFormulaNotes = "",
+            allergyNote = "",
+            isVip = false
+        )
+
+        val apptId = repo.addAppointment(
+            clientId = clientId,
+            dateKey = todayKey,
+            jalaliDateLabel = todayJalali,
+            timeSlot = "16:00",
+            serviceCategory = ServiceCategory.NAIL,
+            serviceTitle = "ژلیش کوتاه",
+            estimatedPrice = 300_000L,
+            depositAmount = 400_000L, // Deposit larger than actual final service price
+            depositMethod = PaymentMethod.CARD_TRANSFER,
+            note = "",
+            depositReceivedDateKey = threeDaysAgoKey,
+            depositReceivedJalaliLabel = threeDaysAgoJalali
+        )
+
+        val visitId = repo.recordVisitAndPayment(
+            FreshVisitSubmission(
+                submissionKey = "deposit-exceeds-price-1",
+                clientId = clientId,
+                appointmentId = apptId,
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "ژلیش ساده",
+                totalPrice = 300_000L,
+                paidToday = 0L,
+                paymentMethod = PaymentMethod.CARD_POS
+            )
+        )
+
+        val detail = repo.observeClientDetail(clientId).first()!!
+        val visit = detail.visits.first { it.id == visitId }
+        assertEquals(PaymentStatus.PAID, visit.paymentStatus)
+        assertEquals(0L, detail.unpaidBalance)
+        // Strictly 1 payment row exists (the original deposit on threeDaysAgoKey)
+        assertEquals(1, detail.payments.size)
+        assertEquals(threeDaysAgoKey, detail.payments.first().dateKey)
+        assertEquals(0L, repo.paymentsWithClients.first().filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount })
+    }
+
+    @Test
+    fun noPriorHistory_walkInWithoutAppointment_rapidTripleTap_and_privatePhotoPersistence() = runBlocking {
+        val dao = InMemoryRozetDao()
+        val repo = RozetRepository(dao)
+        repo.seedDemoDataIfEmpty()
+
+        val sara = repo.allClients.first().first { it.fullName == "سارا محمودی" }
         val saraBefore = repo.observeClientDetail(sara.id).first()!!
         assertEquals(0, saraBefore.visits.size)
         assertNull(saraBefore.latestCompletedVisitFor(ServiceCategory.NAIL))
@@ -177,7 +380,7 @@ class RozetJourneyUnitTest {
         val saraSubmission = FreshVisitSubmission(
             submissionKey = "sara-first-visit-key",
             clientId = sara.id,
-            appointmentId = null, // Works cleanly even without appointment
+            appointmentId = null, // Walk-in without appointment
             serviceCategory = ServiceCategory.NAIL,
             serviceTitle = "مانیکور روسی و لمینت طبیعی",
             nailShape = "مربعی نرم",
@@ -188,7 +391,7 @@ class RozetJourneyUnitTest {
             paymentMethod = PaymentMethod.CARD_TRANSFER
         )
 
-        // Rapid triple-tap with identical submissionKey must produce strictly 1 visit & 1 payment
+        // Rapid triple-tap with identical submissionKey produces strictly 1 visit & 1 payment
         val id1 = repo.recordVisitAndPayment(saraSubmission)
         val id2 = repo.recordVisitAndPayment(saraSubmission)
         val id3 = repo.recordVisitAndPayment(saraSubmission)
@@ -199,7 +402,7 @@ class RozetJourneyUnitTest {
         assertEquals(1, saraAfter.visits.size)
         assertEquals(1, saraAfter.payments.size)
 
-        // Private photo path persists and resolves cleanly after "app restart"
+        // Private photo persists cleanly across restarts
         val storedRef = saraAfter.visits.first().photoRef
         assertTrue(PrivatePhotoStorage.isPrivateStoredPath(storedRef))
         val resolvedFile = PrivatePhotoStorage.resolvePrivateFileOrNull(storedRef)
@@ -264,6 +467,19 @@ class RozetJourneyUnitTest {
 
         override fun observePaymentsByClient(clientId: Long): Flow<List<PaymentEntity>> =
             observeAllPayments().map { list -> list.filter { it.clientId == clientId } }
+
+        override suspend fun countDepositPaymentsForAppointment(appointmentId: Long): Int =
+            paymentsFlow.value.count { it.appointmentId == appointmentId && it.isDeposit }
+
+        override suspend fun linkDepositPaymentToVisit(appointmentId: Long, visitId: Long) {
+            paymentsFlow.value = paymentsFlow.value.map { p ->
+                if (p.appointmentId == appointmentId && p.isDeposit && p.visitId == null) {
+                    p.copy(visitId = visitId)
+                } else {
+                    p
+                }
+            }
+        }
 
         override suspend fun insertClient(client: ClientEntity): Long {
             val id = nextClientId++

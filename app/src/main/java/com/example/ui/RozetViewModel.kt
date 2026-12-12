@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppointmentEntity
 import com.example.data.local.AppointmentStatus
 import com.example.data.local.ClientEntity
+import com.example.data.local.RozetDatabase
 import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.data.repository.AppointmentWithClient
@@ -22,8 +23,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -41,15 +44,38 @@ enum class ClientFilter(val label: String) {
 }
 
 /**
- * Full-screen choreographed workspace state for "Fresh Sheet, Prior Reference".
+ * Full-screen choreographed workspace state for "برگهٔ تازه، مرجع قبلی".
+ * sharedReferenceKey binds the originating history/reference card in ClientProfileScreen
+ * seamlessly to the docked Reference Ribbon in FreshVisitStudioCanvas.
  */
 data class FreshVisitWorkspace(
     val submissionKey: String = UUID.randomUUID().toString(),
     val initialClientId: Long? = null,
     val linkedAppointment: AppointmentEntity? = null,
     val initialServiceCategory: String = ServiceCategory.NAIL,
-    val startedFromPriorSession: Boolean = false
+    val startedFromPriorSession: Boolean = false,
+    val sharedReferenceKey: String? = null,
+    val referenceVisitId: Long? = null
 )
+
+/**
+ * Spatial stage graph enabling true SharedTransitionLayout continuity:
+ * - MainTabs <-> ClientProfile (tapped card expands directly into Profile Header)
+ * - ClientProfile <-> FreshVisit (prior visit card transforms directly into Reference Ribbon)
+ */
+sealed interface AppStage {
+    data object MainTabs : AppStage
+    data class ClientProfile(
+        val clientId: Long,
+        val sourceCardKey: String
+    ) : AppStage
+
+    data class FreshVisit(
+        val workspace: FreshVisitWorkspace,
+        val returnToClientId: Long?,
+        val returnCardKey: String?
+    ) : AppStage
+}
 
 sealed interface StudioSheet {
     data object None : StudioSheet
@@ -59,16 +85,31 @@ sealed interface StudioSheet {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RozetViewModel(
-    private val repository: RozetRepository
+    private val realRepository: RozetRepository,
+    private val createIsolatedDemoDb: () -> RozetDatabase
 ) : ViewModel() {
+
+    private var demoDatabase: RozetDatabase? = null
+    private val _demoRepository = MutableStateFlow<RozetRepository?>(null)
+
+    val isDemoMode: StateFlow<Boolean> = _demoRepository
+        .map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val activeRepositoryFlow = _demoRepository.map { it ?: realRepository }
+
+    private fun currentRepository(): RozetRepository = _demoRepository.value ?: realRepository
 
     private val _selectedTab = MutableStateFlow(StudioTab.TODAY)
     val selectedTab: StateFlow<StudioTab> = _selectedTab.asStateFlow()
 
+    private val _appStage = MutableStateFlow<AppStage>(AppStage.MainTabs)
+    val appStage: StateFlow<AppStage> = _appStage.asStateFlow()
+
     private val _isQuickMenuOpen = MutableStateFlow(false)
     val isQuickMenuOpen: StateFlow<Boolean> = _isQuickMenuOpen.asStateFlow()
 
-    private val _selectedDayOffset = MutableStateFlow(0) // 0 = امروز، 1 = فردا
+    private val _selectedDayOffset = MutableStateFlow(0)
     val selectedDayOffset: StateFlow<Int> = _selectedDayOffset.asStateFlow()
 
     private val _scheduleFilter = MutableStateFlow(ScheduleFilter.ALL)
@@ -83,12 +124,6 @@ class RozetViewModel(
     private val _financeMethodFilter = MutableStateFlow<String?>(null)
     val financeMethodFilter: StateFlow<String?> = _financeMethodFilter.asStateFlow()
 
-    private val _selectedClientId = MutableStateFlow<Long?>(null)
-    val selectedClientId: StateFlow<Long?> = _selectedClientId.asStateFlow()
-
-    private val _freshVisitWorkspace = MutableStateFlow<FreshVisitWorkspace?>(null)
-    val freshVisitWorkspace: StateFlow<FreshVisitWorkspace?> = _freshVisitWorkspace.asStateFlow()
-
     private val _isSubmittingVisit = MutableStateFlow(false)
     val isSubmittingVisit: StateFlow<Boolean> = _isSubmittingVisit.asStateFlow()
 
@@ -101,48 +136,118 @@ class RozetViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
-    // In-flight single-submission lock by key
     private val activeSubmissionKeys = mutableSetOf<String>()
 
-    val allClients: StateFlow<List<ClientEntity>> = repository.allClients
+    val allClients: StateFlow<List<ClientEntity>> = activeRepositoryFlow
+        .flatMapLatest { it.allClients }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val clientSummaries: StateFlow<List<ClientSummary>> = repository.clientSummaries
+    val clientSummaries: StateFlow<List<ClientSummary>> = activeRepositoryFlow
+        .flatMapLatest { it.clientSummaries }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val selectedDayAppointments: StateFlow<List<AppointmentWithClient>> = _selectedDayOffset
-        .flatMapLatest { offset ->
-            repository.observeAppointmentsForDate(PersianFormatters.offsetDateKey(offset))
+    val selectedDayAppointments: StateFlow<List<AppointmentWithClient>> = combine(
+        activeRepositoryFlow,
+        _selectedDayOffset
+    ) { repo, offset -> repo to offset }
+        .flatMapLatest { (repo, offset) ->
+            repo.observeAppointmentsForDate(PersianFormatters.offsetDateKey(offset))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val selectedClientDetail: StateFlow<ClientDetail?> = _selectedClientId
-        .flatMapLatest { id ->
-            if (id == null) flowOf(null) else repository.observeClientDetail(id)
+    val activeProfileClientId: StateFlow<Long?> = _appStage
+        .map { stage ->
+            when (stage) {
+                is AppStage.ClientProfile -> stage.clientId
+                is AppStage.FreshVisit -> stage.returnToClientId
+                AppStage.MainTabs -> null
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val allVisits: StateFlow<List<VisitEntity>> = repository.allVisits
+    val allVisits: StateFlow<List<VisitEntity>> = activeRepositoryFlow
+        .flatMapLatest { it.allVisits }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val allAppointments: StateFlow<List<AppointmentEntity>> = repository.allAppointments
+    val allAppointments: StateFlow<List<AppointmentEntity>> = activeRepositoryFlow
+        .flatMapLatest { it.allAppointments }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val pendingDeposits: StateFlow<List<PendingDepositItem>> = repository.pendingDeposits
+    val pendingDeposits: StateFlow<List<PendingDepositItem>> = activeRepositoryFlow
+        .flatMapLatest { it.pendingDeposits }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val paymentsWithClients: StateFlow<List<PaymentWithClient>> = repository.paymentsWithClients
+    val paymentsWithClients: StateFlow<List<PaymentWithClient>> = activeRepositoryFlow
+        .flatMapLatest { it.paymentsWithClients }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    init {
+    // Derived synchronously from already-warm StateFlows so frame 0 of SharedTransitionLayout
+    // renders the ClientProfile header immediately with zero null-frame gap.
+    val selectedClientDetail: StateFlow<ClientDetail?> = combine(
+        activeProfileClientId,
+        allClients,
+        allVisits,
+        allAppointments,
+        paymentsWithClients
+    ) { clientId, clients, visits, appointments, paymentItems ->
+        if (clientId == null) return@combine null
+        val client = clients.firstOrNull { it.id == clientId } ?: return@combine null
+        val clientVisits = visits.filter { it.clientId == clientId }
+        val clientPayments = paymentItems.filter { it.payment.clientId == clientId }.map { it.payment }
+        ClientDetail(
+            client = client,
+            visits = clientVisits,
+            appointments = appointments.filter { it.clientId == clientId },
+            payments = clientPayments,
+            totalSpent = clientPayments.sumOf { it.amount },
+            unpaidBalance = clientVisits.sumOf { (it.totalPrice - it.paidAmount).coerceAtLeast(0L) }
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /**
+     * Enters isolated Optional Demo Mode with an in-memory database.
+     * NEVER touches or pollutes the real studio database.
+     */
+    fun enterDemoMode() {
+        if (_demoRepository.value != null) return
         viewModelScope.launch {
-            repository.ensureSeeded()
+            val freshDemoDb = createIsolatedDemoDb()
+            val demoRepo = RozetRepository(freshDemoDb.rozetDao())
+            demoRepo.seedDemoDataIfEmpty()
+            demoDatabase = freshDemoDb
+            _appStage.value = AppStage.MainTabs
+            _selectedTab.value = StudioTab.TODAY
+            _selectedDayOffset.value = 0
+            _isQuickMenuOpen.value = false
+            _demoRepository.value = demoRepo
+            _snackbarMessage.value = "حالت دمو فعال شد (جدا از دفتر واقعی شما)"
         }
+    }
+
+    /**
+     * Exits Optional Demo Mode, closes & discards the temporary in-memory DB,
+     * and returns cleanly to the user's real studio ledger.
+     */
+    fun exitDemoMode() {
+        val existingDb = demoDatabase
+        demoDatabase = null
+        _appStage.value = AppStage.MainTabs
+        _selectedTab.value = StudioTab.TODAY
+        _isQuickMenuOpen.value = false
+        _demoRepository.value = null
+        existingDb?.close()
+        _snackbarMessage.value = "بازگشت به دفتر کار واقعی"
+    }
+
+    override fun onCleared() {
+        demoDatabase?.close()
+        demoDatabase = null
+        super.onCleared()
     }
 
     fun selectTab(tab: StudioTab) {
         _selectedTab.value = tab
-        _selectedClientId.value = null
+        _appStage.value = AppStage.MainTabs
         _isQuickMenuOpen.value = false
     }
 
@@ -174,38 +279,54 @@ class RozetViewModel(
         _financeMethodFilter.value = method
     }
 
-    fun openClientProfile(clientId: Long) {
+    fun openClientProfile(clientId: Long, sourceCardKey: String) {
         _isQuickMenuOpen.value = false
-        _selectedClientId.value = clientId
+        _appStage.value = AppStage.ClientProfile(
+            clientId = clientId,
+            sourceCardKey = sourceCardKey
+        )
     }
 
-    fun closeClientProfile() {
-        _selectedClientId.value = null
+    fun navigateBackFromProfile() {
+        _appStage.value = AppStage.MainTabs
     }
 
-    /**
-     * Opens the choreographed "Fresh Sheet, Prior Reference" workspace.
-     * Note: Price, payment, and new photo ALWAYS start blank — never auto-populated!
-     */
     fun openFreshVisitWorkspace(
         clientId: Long? = null,
         linkedAppointment: AppointmentEntity? = null,
         serviceCategory: String = linkedAppointment?.serviceCategory ?: ServiceCategory.NAIL,
-        startedFromPriorSession: Boolean = false
+        startedFromPriorSession: Boolean = false,
+        sharedReferenceKey: String? = null,
+        referenceVisitId: Long? = null
     ) {
         _isQuickMenuOpen.value = false
-        _freshVisitWorkspace.value = FreshVisitWorkspace(
+        val currentProfile = _appStage.value as? AppStage.ClientProfile
+        val workspace = FreshVisitWorkspace(
             submissionKey = UUID.randomUUID().toString(),
             initialClientId = clientId ?: linkedAppointment?.clientId,
             linkedAppointment = linkedAppointment,
             initialServiceCategory = serviceCategory,
-            startedFromPriorSession = startedFromPriorSession
+            startedFromPriorSession = startedFromPriorSession,
+            sharedReferenceKey = sharedReferenceKey,
+            referenceVisitId = referenceVisitId
+        )
+        _appStage.value = AppStage.FreshVisit(
+            workspace = workspace,
+            returnToClientId = currentProfile?.clientId,
+            returnCardKey = currentProfile?.sourceCardKey
         )
     }
 
     fun closeFreshVisitWorkspace() {
-        if (!_isSubmittingVisit.value) {
-            _freshVisitWorkspace.value = null
+        if (_isSubmittingVisit.value) return
+        val current = _appStage.value as? AppStage.FreshVisit
+        _appStage.value = if (current?.returnToClientId != null && current.returnCardKey != null) {
+            AppStage.ClientProfile(
+                clientId = current.returnToClientId,
+                sourceCardKey = current.returnCardKey
+            )
+        } else {
+            AppStage.MainTabs
         }
     }
 
@@ -237,7 +358,7 @@ class RozetViewModel(
 
     fun markAppointmentInProgress(appointmentId: Long) {
         viewModelScope.launch {
-            repository.updateAppointmentStatus(appointmentId, AppointmentStatus.IN_PROGRESS)
+            currentRepository().updateAppointmentStatus(appointmentId, AppointmentStatus.IN_PROGRESS)
             _snackbarMessage.value = "وضعیت نوبت به «در حال انجام» تغییر کرد"
         }
     }
@@ -247,12 +368,15 @@ class RozetViewModel(
         synchronized(activeSubmissionKeys) {
             if (!activeSubmissionKeys.add(submission.submissionKey)) return
         }
+        val current = _appStage.value as? AppStage.FreshVisit
         _isSubmittingVisit.value = true
         viewModelScope.launch {
             try {
-                repository.recordVisitAndPayment(submission)
-                _freshVisitWorkspace.value = null
-                _selectedClientId.value = submission.clientId
+                currentRepository().recordVisitAndPayment(submission)
+                _appStage.value = AppStage.ClientProfile(
+                    clientId = submission.clientId,
+                    sourceCardKey = current?.returnCardKey ?: "client_${submission.clientId}"
+                )
                 _snackbarMessage.value = "برگهٔ تازه بدون تغییر در سوابق قبلی ثبت شد ✨"
             } finally {
                 _isSubmittingVisit.value = false
@@ -277,7 +401,7 @@ class RozetViewModel(
         viewModelScope.launch {
             val dateKey = PersianFormatters.offsetDateKey(dayOffset)
             val jalali = PersianFormatters.jalaliDateWithYear(dayOffset)
-            repository.addAppointment(
+            currentRepository().addAppointment(
                 clientId = clientId,
                 dateKey = dateKey,
                 jalaliDateLabel = jalali,
@@ -292,7 +416,7 @@ class RozetViewModel(
             _activeSheet.value = StudioSheet.None
             _selectedDayOffset.value = dayOffset
             _snackbarMessage.value = if (depositAmount > 0L) {
-                "نوبت جدید با بیعانهٔ ${PersianFormatters.formatToman(depositAmount)} ثبت شد"
+                "نوبت و بیعانهٔ ${PersianFormatters.formatToman(depositAmount)} به تاریخ امروز ثبت شد"
             } else {
                 "نوبت جدید در برنامه ثبت شد"
             }
@@ -310,7 +434,7 @@ class RozetViewModel(
         isVip: Boolean
     ) {
         viewModelScope.launch {
-            val newId = repository.addClient(
+            val newId = currentRepository().addClient(
                 fullName = fullName,
                 phone = phone,
                 preferredStyle = preferredStyle,
@@ -322,26 +446,32 @@ class RozetViewModel(
                 coverPhotoRef = null
             )
             _activeSheet.value = StudioSheet.None
-            _selectedClientId.value = newId
+            _appStage.value = AppStage.ClientProfile(
+                clientId = newId,
+                sourceCardKey = "client_$newId"
+            )
             _snackbarMessage.value = "پرونده $fullName ساخته شد ✨"
         }
     }
 
     fun settleBalance(visitId: Long, remainingAmount: Long, method: String) {
         viewModelScope.launch {
-            repository.settleVisitBalance(
+            currentRepository().settleVisitBalance(
                 visitId = visitId,
                 additionalAmount = remainingAmount,
                 method = method
             )
-            _snackbarMessage.value = "مانده حساب تسویه و در دفتر مالی ثبت شد"
+            _snackbarMessage.value = "مانده حساب تسویه و به تاریخ امروز ثبت شد"
         }
     }
 
-    class Factory(private val repository: RozetRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val realRepository: RozetRepository,
+        private val createIsolatedDemoDb: () -> RozetDatabase
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return RozetViewModel(repository) as T
+            return RozetViewModel(realRepository, createIsolatedDemoDb) as T
         }
     }
 }

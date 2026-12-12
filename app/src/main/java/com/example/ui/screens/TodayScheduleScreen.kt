@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NoteAlt
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Spa
@@ -65,6 +69,7 @@ import com.example.data.local.ServiceCategory
 import com.example.data.repository.AppointmentWithClient
 import com.example.data.repository.PaymentWithClient
 import com.example.ui.ScheduleFilter
+import com.example.ui.components.DemoModeBanner
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
@@ -88,22 +93,32 @@ import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.StudioMotionSpecs
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun TodayScheduleScreen(
     selectedDayOffset: Int,
     scheduleFilter: ScheduleFilter,
     appointments: List<AppointmentWithClient>,
     payments: List<PaymentWithClient>,
+    totalClientCount: Int,
+    isDemoMode: Boolean,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onSelectDayOffset: (Int) -> Unit,
     onSelectFilter: (ScheduleFilter) -> Unit,
-    onOpenClientProfile: (Long) -> Unit,
+    onOpenClientProfile: (clientId: Long, sourceCardKey: String) -> Unit,
     onStartFreshVisitFromAppointment: (AppointmentWithClient) -> Unit,
     onStartAppointment: (Long) -> Unit,
     onAddAppointment: () -> Unit,
+    onAddClient: () -> Unit,
+    onEnterDemoMode: () -> Unit,
+    onExitDemoMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val todayKey = remember { PersianFormatters.todayDateKey() }
@@ -179,10 +194,18 @@ fun TodayScheduleScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (isDemoMode) {
+                item(key = "demo_banner") {
+                    DemoModeBanner(onExitDemoMode = onExitDemoMode)
+                }
+            }
+
             item(key = "header") {
                 StudioScheduleHeader(
                     selectedDayOffset = selectedDayOffset,
-                    onSelectDayOffset = onSelectDayOffset
+                    isDemoMode = isDemoMode,
+                    onSelectDayOffset = onSelectDayOffset,
+                    onEnterDemoMode = onEnterDemoMode
                 )
             }
 
@@ -202,7 +225,7 @@ fun TodayScheduleScreen(
                     EditorialSummaryCard(
                         title = "دریافتی امروز",
                         value = PersianFormatters.formatToman(todayIncome),
-                        caption = "ثبت‌شده در دفتر مالی",
+                        caption = "فقط پرداختی‌های امروز",
                         accentColor = ChampagneGold,
                         containerColor = ChampagneGoldContainer.copy(alpha = 0.68f),
                         modifier = Modifier.weight(1f)
@@ -212,63 +235,84 @@ fun TodayScheduleScreen(
 
             if (spotlightAppointment != null && selectedDayOffset == 0) {
                 item(key = "spotlight_${spotlightAppointment.appointment.id}") {
+                    val heroCardKey = "hero_${spotlightAppointment.appointment.id}"
                     HeroSpotlightAppointmentCard(
                         item = spotlightAppointment,
-                        onOpenProfile = { onOpenClientProfile(spotlightAppointment.client.id) },
+                        cardKey = heroCardKey,
+                        reduceMotion = reduceMotion,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        onOpenProfile = {
+                            onOpenClientProfile(spotlightAppointment.client.id, heroCardKey)
+                        },
                         onStartFreshVisit = { onStartFreshVisitFromAppointment(spotlightAppointment) }
                     )
                 }
             }
 
-            item(key = "timeline_header") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (selectedDayOffset == 0) "برنامه زمانی امروز" else "برنامه زمانی فردا",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = EspressoPlumInk
-                        )
-                        Text(
-                            text = "${PersianFormatters.toPersianDigits(filteredAppointments.size)} مورد",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MauveTaupeText
-                        )
-                    }
-
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(ScheduleFilter.entries.size) { index ->
-                            val filter = ScheduleFilter.entries[index]
-                            StudioFilterChip(
-                                label = filter.label,
-                                selected = filter == scheduleFilter,
-                                onClick = { onSelectFilter(filter) },
-                                modifier = Modifier.testTag("schedule_filter_${filter.name.lowercase()}")
+            if (!isDemoMode && totalClientCount == 0 && appointments.isEmpty()) {
+                item(key = "real_studio_welcome") {
+                    RealStudioWelcomeCard(
+                        onAddClient = onAddClient,
+                        onEnterDemoMode = onEnterDemoMode
+                    )
+                }
+            } else {
+                item(key = "timeline_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (selectedDayOffset == 0) "برنامه زمانی امروز" else "برنامه زمانی فردا",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = EspressoPlumInk
                             )
+                            Text(
+                                text = "${PersianFormatters.toPersianDigits(filteredAppointments.size)} مورد",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MauveTaupeText
+                            )
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(ScheduleFilter.entries.size) { index ->
+                                val filter = ScheduleFilter.entries[index]
+                                StudioFilterChip(
+                                    label = filter.label,
+                                    selected = filter == scheduleFilter,
+                                    onClick = { onSelectFilter(filter) },
+                                    modifier = Modifier.testTag("schedule_filter_${filter.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (filteredAppointments.isEmpty()) {
-                item(key = "empty_schedule") {
-                    EmptyScheduleCard(onAddAppointment = onAddAppointment)
-                }
-            } else {
-                itemsIndexed(
-                    items = filteredAppointments,
-                    key = { _, item -> item.appointment.id }
-                ) { index, item ->
-                    AppointmentTimelineCard(
-                        item = item,
-                        isLast = index == filteredAppointments.lastIndex,
-                        onOpenProfile = { onOpenClientProfile(item.client.id) },
-                        onStartAppointment = { onStartAppointment(item.appointment.id) },
-                        onStartFreshVisit = { onStartFreshVisitFromAppointment(item) }
-                    )
+                if (filteredAppointments.isEmpty()) {
+                    item(key = "empty_schedule") {
+                        EmptyScheduleCard(onAddAppointment = onAddAppointment)
+                    }
+                } else {
+                    itemsIndexed(
+                        items = filteredAppointments,
+                        key = { _, item -> item.appointment.id }
+                    ) { index, item ->
+                        val apptCardKey = "appt_${item.appointment.id}"
+                        AppointmentTimelineCard(
+                            item = item,
+                            cardKey = apptCardKey,
+                            isLast = index == filteredAppointments.lastIndex,
+                            reduceMotion = reduceMotion,
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            onOpenProfile = { onOpenClientProfile(item.client.id, apptCardKey) },
+                            onStartAppointment = { onStartAppointment(item.appointment.id) },
+                            onStartFreshVisit = { onStartFreshVisitFromAppointment(item) }
+                        )
+                    }
                 }
             }
         }
@@ -278,14 +322,19 @@ fun TodayScheduleScreen(
 @Composable
 private fun StudioScheduleHeader(
     selectedDayOffset: Int,
-    onSelectDayOffset: (Int) -> Unit
+    isDemoMode: Boolean,
+    onSelectDayOffset: (Int) -> Unit,
+    onEnterDemoMode: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -308,7 +357,9 @@ private fun StudioScheduleHeader(
                     text = "استودیو رُزِت • ناخن و رنگ مو",
                     style = MaterialTheme.typography.labelLarge,
                     color = VelvetMulberry,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Text(
@@ -322,24 +373,49 @@ private fun StudioScheduleHeader(
             )
         }
 
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = IvoryCard,
-            border = BorderStroke(1.dp, RoseSandBorder)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(modifier = Modifier.padding(4.dp)) {
-                DayTogglePill(
-                    label = "امروز",
-                    selected = selectedDayOffset == 0,
-                    onClick = { onSelectDayOffset(0) },
-                    modifier = Modifier.testTag("day_toggle_today")
-                )
-                DayTogglePill(
-                    label = "فردا",
-                    selected = selectedDayOffset == 1,
-                    onClick = { onSelectDayOffset(1) },
-                    modifier = Modifier.testTag("day_toggle_tomorrow")
-                )
+            if (!isDemoMode) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onEnterDemoMode)
+                        .testTag("header_demo_mode_button"),
+                    shape = RoundedCornerShape(50),
+                    color = ChampagneGoldContainer,
+                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "دمو",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OnChampagneGold,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = IvoryCard,
+                border = BorderStroke(1.dp, RoseSandBorder)
+            ) {
+                Row(modifier = Modifier.padding(4.dp)) {
+                    DayTogglePill(
+                        label = "امروز",
+                        selected = selectedDayOffset == 0,
+                        onClick = { onSelectDayOffset(0) },
+                        modifier = Modifier.testTag("day_toggle_today")
+                    )
+                    DayTogglePill(
+                        label = "فردا",
+                        selected = selectedDayOffset == 1,
+                        onClick = { onSelectDayOffset(1) },
+                        modifier = Modifier.testTag("day_toggle_tomorrow")
+                    )
+                }
             }
         }
     }
@@ -433,9 +509,14 @@ private fun EditorialSummaryCard(
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun HeroSpotlightAppointmentCard(
     item: AppointmentWithClient,
+    cardKey: String,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenProfile: () -> Unit,
     onStartFreshVisit: () -> Unit
 ) {
@@ -443,146 +524,173 @@ private fun HeroSpotlightAppointmentCard(
     val isInProgress = appt.status == AppointmentStatus.IN_PROGRESS
     val hasUnappliedDeposit = appt.depositAmount > 0L && appt.depositAppliedVisitId == null
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("hero_spotlight_card"),
-        shape = RoundedCornerShape(28.dp),
-        color = VelvetDockBg,
-        shadowElevation = 6.dp
-    ) {
-        Box(
+    with(sharedTransitionScope) {
+        val cardSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "card_container_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+        )
+        val photoSharedMod = if (reduceMotion) Modifier else Modifier.sharedElement(
+            state = rememberSharedContentState(key = "client_photo_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+        )
+        val nameSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "client_name_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+        )
+
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
-                    )
-                )
-                .padding(18.dp)
+                .then(cardSharedMod)
+                .clip(RoundedCornerShape(28.dp))
+                .clickable(onClick = onOpenProfile)
+                .testTag("hero_spotlight_card"),
+            shape = RoundedCornerShape(28.dp),
+            color = VelvetDockBg,
+            shadowElevation = 6.dp
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        StatusPill(
-                            text = if (isInProgress) "در حال انجام" else "نوبت بعدی",
-                            containerColor = RosePetalContainer.copy(alpha = 0.22f),
-                            contentColor = RosePetalContainer,
-                            icon = Icons.Rounded.AutoAwesome
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
                         )
-                        ServiceCategoryPill(category = appt.serviceCategory)
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = ChampagneGoldContainer,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = PersianFormatters.toPersianDigits(appt.timeSlot),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = ChampagneGoldContainer
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    NailWorkPhoto(
-                        photoRef = item.client.coverPhotoRef,
-                        contentDescription = item.client.fullName,
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = onOpenProfile)
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .padding(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StatusPill(
+                                text = if (isInProgress) "در حال انجام" else "نوبت بعدی",
+                                containerColor = RosePetalContainer.copy(alpha = 0.22f),
+                                contentColor = RosePetalContainer,
+                                icon = Icons.Rounded.AutoAwesome
+                            )
+                            ServiceCategoryPill(category = appt.serviceCategory)
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = item.client.fullName,
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = ChampagneGoldContainer,
+                                modifier = Modifier.size(15.dp)
                             )
-                            if (item.client.isVip) {
-                                VipBadge()
-                            }
+                            Text(
+                                text = PersianFormatters.toPersianDigits(appt.timeSlot),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ChampagneGoldContainer
+                            )
                         }
-                        Text(
-                            text = appt.serviceTitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RosePetalContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (item.lastSameServiceVisit != null) {
-                                "آخرین ${ServiceCategory.label(appt.serviceCategory)}: ${item.lastSameServiceVisit.jalaliDateLabel}"
-                            } else {
-                                "بدون سابقه قبلی در ${ServiceCategory.label(appt.serviceCategory)}"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.76f)
-                        )
                     }
-                }
 
-                if (hasUnappliedDeposit) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ChampagneGoldContainer.copy(alpha = 0.22f),
-                        border = BorderStroke(0.8.dp, ChampagneGoldContainer.copy(alpha = 0.35f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        NailWorkPhoto(
+                            photoRef = item.client.coverPhotoRef,
+                            contentDescription = item.client.fullName,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(72.dp)
+                                .then(photoSharedMod)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable(onClick = onOpenProfile)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Payments,
-                                    contentDescription = null,
-                                    tint = ChampagneGoldContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
                                 Text(
-                                    text = "بیعانهٔ همین نوبت ثبت شده",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ChampagneGoldContainer
+                                    text = item.client.fullName,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = nameSharedMod
                                 )
+                                if (item.client.isVip) {
+                                    VipBadge()
+                                }
                             }
                             Text(
-                                text = PersianFormatters.formatToman(appt.depositAmount),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
+                                text = appt.serviceTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = RosePetalContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (item.lastSameServiceVisit != null) {
+                                    "آخرین ${ServiceCategory.label(appt.serviceCategory)}: ${item.lastSameServiceVisit.jalaliDateLabel}"
+                                } else {
+                                    "بدون سابقه قبلی در ${ServiceCategory.label(appt.serviceCategory)}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.76f)
                             )
                         }
                     }
-                }
+
+                    if (hasUnappliedDeposit) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = ChampagneGoldContainer.copy(alpha = 0.22f),
+                            border = BorderStroke(0.8.dp, ChampagneGoldContainer.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Payments,
+                                        contentDescription = null,
+                                        tint = ChampagneGoldContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    val receiptDateText = appt.depositReceivedJalaliLabel?.let { " ($it)" } ?: ""
+                                    Text(
+                                        text = "بیعانهٔ دریافت‌شده$receiptDateText",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ChampagneGoldContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = PersianFormatters.formatToman(appt.depositAmount),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -630,15 +738,21 @@ private fun HeroSpotlightAppointmentCard(
                         )
                     }
                 }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AppointmentTimelineCard(
     item: AppointmentWithClient,
+    cardKey: String,
     isLast: Boolean,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenProfile: () -> Unit,
     onStartAppointment: () -> Unit,
     onStartFreshVisit: () -> Unit
@@ -655,104 +769,125 @@ private fun AppointmentTimelineCard(
         else -> ChampagneGold
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.width(48.dp)
-        ) {
-            Text(
-                text = PersianFormatters.toPersianDigits(appt.timeSlot),
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isCompleted) MauveTaupeText else EspressoPlumInk,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(nodeColor.copy(alpha = 0.22f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(nodeColor)
-                )
-            }
-            if (!isLast) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .width(1.5.dp)
-                        .height(126.dp)
-                        .background(RoseSandBorder)
-                )
-            }
-        }
+    with(sharedTransitionScope) {
+        val cardSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "card_container_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+        )
+        val photoSharedMod = if (reduceMotion) Modifier else Modifier.sharedElement(
+            state = rememberSharedContentState(key = "client_photo_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+        )
+        val nameSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "client_name_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+        )
 
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(24.dp))
-                .clickable(onClick = onOpenProfile)
-                .testTag("appointment_card_${appt.id}"),
-            shape = RoundedCornerShape(24.dp),
-            color = if (isCompleted) IvoryCard.copy(alpha = 0.78f) else IvoryCard,
-            border = BorderStroke(
-                width = if (isInProgress) 1.5.dp else 1.dp,
-                color = if (isInProgress) VelvetMulberry.copy(alpha = 0.50f) else RoseSandBorder
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.width(48.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Text(
+                    text = PersianFormatters.toPersianDigits(appt.timeSlot),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isCompleted) MauveTaupeText else EspressoPlumInk,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(nodeColor.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    NailWorkPhoto(
-                        photoRef = item.client.coverPhotoRef,
-                        contentDescription = item.client.fullName,
+                    Box(
                         modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(nodeColor)
                     )
+                }
+                if (!isLast) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .width(1.5.dp)
+                            .height(126.dp)
+                            .background(RoseSandBorder)
+                    )
+                }
+            }
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(cardSharedMod)
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable(onClick = onOpenProfile)
+                    .testTag("appointment_card_${appt.id}"),
+                shape = RoundedCornerShape(24.dp),
+                color = if (isCompleted) IvoryCard.copy(alpha = 0.78f) else IvoryCard,
+                border = BorderStroke(
+                    width = if (isInProgress) 1.5.dp else 1.dp,
+                    color = if (isInProgress) VelvetMulberry.copy(alpha = 0.50f) else RoseSandBorder
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        NailWorkPhoto(
+                            photoRef = item.client.coverPhotoRef,
+                            contentDescription = item.client.fullName,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .then(photoSharedMod)
+                                .clip(RoundedCornerShape(16.dp))
+                        )
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = item.client.fullName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = EspressoPlumInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = nameSharedMod
+                                )
+                                if (item.client.isVip) {
+                                    VipBadge()
+                                }
+                            }
                             Text(
-                                text = item.client.fullName,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = EspressoPlumInk,
+                                text = appt.serviceTitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MauveTaupeText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (item.client.isVip) {
-                                VipBadge()
-                            }
                         }
-                        Text(
-                            text = appt.serviceTitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MauveTaupeText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
 
                     AnimatedContent(
                         targetState = appt.status,
@@ -948,6 +1083,120 @@ private fun AppointmentTimelineCard(
                             }
                         }
                     }
+                }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealStudioWelcomeCard(
+    onAddClient: () -> Unit,
+    onEnterDemoMode: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("real_studio_welcome_card"),
+        shape = RoundedCornerShape(28.dp),
+        color = VelvetDockBg,
+        shadowElevation = 6.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
+                    )
+                )
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(ChampagneGoldContainer.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Spa,
+                        contentDescription = null,
+                        tint = ChampagneGoldContainer,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "دفتر واقعی رُزِت آمادهٔ کار است",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "دادهٔ نمایشی هرگز وارد دفتر واقعی شما نمی‌شود",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ChampagneGoldContainer
+                    )
+                }
+            }
+
+            Text(
+                text = "اولین مشتری خود را ثبت کنید تا پروندهٔ مشترک ناخن و رنگ مو، نوبت‌ها و حساب‌ها روی گوشی شما ذخیره شوند؛ یا اگر می‌خواهید ابتدا تجربهٔ کار را امتحان کنید، وارد حالت دموی جداگانه شوید.",
+                style = MaterialTheme.typography.bodySmall,
+                color = RosePetalContainer.copy(alpha = 0.90f)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onAddClient,
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .height(48.dp)
+                        .testTag("real_studio_add_first_client"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RosePetalContainer,
+                        contentColor = OnRosePetal
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PersonAddAlt1,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "ثبت اولین مشتری",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onEnterDemoMode,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("enter_demo_mode_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, ChampagneGoldContainer.copy(alpha = 0.50f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ChampagneGoldContainer)
+                ) {
+                    Text(
+                        text = "حالت دمو",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

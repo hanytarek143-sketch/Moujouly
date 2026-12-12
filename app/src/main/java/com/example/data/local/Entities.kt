@@ -87,6 +87,8 @@ data class AppointmentEntity(
     val estimatedPrice: Long,
     val depositAmount: Long = 0L,
     val depositMethod: String = PaymentMethod.CARD_TRANSFER,
+    val depositReceivedDateKey: String? = null,
+    val depositReceivedJalaliLabel: String? = null,
     val depositAppliedVisitId: Long? = null,
     val note: String = "",
     val status: String = AppointmentStatus.SCHEDULED,
@@ -123,7 +125,6 @@ data class VisitEntity(
     val serviceCategory: String = ServiceCategory.NAIL,
     val serviceTitle: String,
     val nailFormulaNote: String,
-    // Structured technical fields for selective carry-over from prior session
     val nailShape: String = "",
     val nailBaseMaterial: String = "",
     val nailDesignCode: String = "",
@@ -143,7 +144,10 @@ data class VisitEntity(
 )
 
 /**
- * Append-only payment ledger entries linked to visits and clients.
+ * Append-only cash-basis payment ledger entries.
+ * - Advance deposits are logged on the ACTUAL date received (visitId = null, appointmentId = apptId).
+ * - When the visit is completed later, the deposit row's original dateKey/paidAt remain untouched
+ *   and visitId is simply linked for traceability; ONLY today's new payment is inserted on visit day.
  */
 @Entity(
     tableName = "payments",
@@ -159,13 +163,20 @@ data class VisitEntity(
             parentColumns = ["id"],
             childColumns = ["visitId"],
             onDelete = ForeignKey.CASCADE
+        ),
+        ForeignKey(
+            entity = AppointmentEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["appointmentId"],
+            onDelete = ForeignKey.SET_NULL
         )
     ],
-    indices = [Index("clientId"), Index("visitId"), Index("paidAt")]
+    indices = [Index("clientId"), Index("visitId"), Index("appointmentId"), Index("paidAt")]
 )
 data class PaymentEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val visitId: Long,
+    val visitId: Long? = null,
+    val appointmentId: Long? = null,
     val clientId: Long,
     val amount: Long,
     val method: String,

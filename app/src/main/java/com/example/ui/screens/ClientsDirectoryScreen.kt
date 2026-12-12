@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,9 +32,12 @@ import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -50,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.VisitEntity
 import com.example.data.repository.ClientSummary
 import com.example.ui.ClientFilter
+import com.example.ui.components.DemoModeBanner
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
@@ -64,20 +71,29 @@ import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RoseSandBorder
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.StudioMotionSpecs
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun ClientsDirectoryScreen(
     searchQuery: String,
     selectedFilter: ClientFilter,
     clients: List<ClientSummary>,
     allVisits: List<VisitEntity>,
+    isDemoMode: Boolean,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onSearchChange: (String) -> Unit,
     onSelectFilter: (ClientFilter) -> Unit,
-    onOpenClientProfile: (Long) -> Unit,
+    onOpenClientProfile: (clientId: Long, sourceCardKey: String) -> Unit,
     onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
+    onAddClient: () -> Unit,
+    onEnterDemoMode: () -> Unit,
+    onExitDemoMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clientNamesById = remember(clients) {
@@ -118,6 +134,12 @@ fun ClientsDirectoryScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        if (isDemoMode) {
+            item(key = "demo_banner") {
+                DemoModeBanner(onExitDemoMode = onExitDemoMode)
+            }
+        }
+
         item(key = "clients_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -246,7 +268,7 @@ fun ClientsDirectoryScreen(
                             .fillMaxWidth()
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -262,23 +284,51 @@ fun ClientsDirectoryScreen(
                             )
                         }
                         Text(
-                            text = "مشتری با این مشخصات پیدا نشد",
+                            text = if (clients.isEmpty()) "هنوز پرونده‌ای در دفتر واقعی ندارید" else "مشتری با این مشخصات پیدا نشد",
                             style = MaterialTheme.typography.titleMedium,
                             color = EspressoPlumInk
                         )
                         Text(
-                            text = "عبارت جستجو یا فیلتر انتخابی را تغییر دهید.",
+                            text = if (clients.isEmpty()) {
+                                "اولین پرونده را بسازید یا برای بررسی امکانات وارد حالت دموی جداگانه شوید."
+                            } else {
+                                "عبارت جستجو یا فیلتر انتخابی را تغییر دهید."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MauveTaupeText
                         )
+                        if (clients.isEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onAddClient,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = VelvetMulberry)
+                                ) {
+                                    Text("مشتری جدید")
+                                }
+                                if (!isDemoMode) {
+                                    OutlinedButton(
+                                        onClick = onEnterDemoMode,
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Text("حالت دمو")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         } else {
             items(filteredClients, key = { it.client.id }) { summary ->
+                val cardKey = "client_${summary.client.id}"
                 ClientDirectoryCard(
                     summary = summary,
-                    onClick = { onOpenClientProfile(summary.client.id) }
+                    cardKey = cardKey,
+                    reduceMotion = reduceMotion,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    onClick = { onOpenClientProfile(summary.client.id, cardKey) }
                 )
             }
         }
@@ -345,102 +395,128 @@ private fun LookbookPreviewTile(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 private fun ClientDirectoryCard(
     summary: ClientSummary,
+    cardKey: String,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onClick: () -> Unit
 ) {
     val client = summary.client
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick)
-            .testTag("client_card_${client.id}"),
-        shape = RoundedCornerShape(24.dp),
-        color = IvoryCard,
-        border = BorderStroke(1.dp, RoseSandBorder)
-    ) {
-        Row(
+    with(sharedTransitionScope) {
+        val cardSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "card_container_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+        )
+        val photoSharedMod = if (reduceMotion) Modifier else Modifier.sharedElement(
+            state = rememberSharedContentState(key = "client_photo_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+        )
+        val nameSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "client_name_$cardKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+        )
+
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .then(cardSharedMod)
+                .clip(RoundedCornerShape(24.dp))
+                .clickable(onClick = onClick)
+                .testTag("client_card_${client.id}"),
+            shape = RoundedCornerShape(24.dp),
+            color = IvoryCard,
+            border = BorderStroke(1.dp, RoseSandBorder)
         ) {
-            NailWorkPhoto(
-                photoRef = summary.latestPhotoRef,
-                contentDescription = client.fullName,
+            Row(
                 modifier = Modifier
-                    .size(66.dp)
-                    .clip(RoundedCornerShape(20.dp))
-            )
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                NailWorkPhoto(
+                    photoRef = summary.latestPhotoRef,
+                    contentDescription = client.fullName,
+                    modifier = Modifier
+                        .size(66.dp)
+                        .then(photoSharedMod)
+                        .clip(RoundedCornerShape(20.dp))
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = client.fullName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = EspressoPlumInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = nameSharedMod
+                        )
+                        if (client.isVip) {
+                            VipBadge()
+                        }
+                    }
+
                     Text(
-                        text = client.fullName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = EspressoPlumInk,
+                        text = client.preferredStyle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MauveTaupeText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (client.isVip) {
-                        VipBadge()
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        summary.serviceCategories.forEach { category ->
+                            ServiceCategoryPill(category = category)
+                        }
+                        StatusPill(
+                            text = if (summary.visitCount == 0) "بدون سابقه" else "${PersianFormatters.toPersianDigits(summary.visitCount)} مراجعه",
+                            containerColor = SoftBlushSurface,
+                            contentColor = EspressoPlumInk,
+                            icon = Icons.Rounded.History
+                        )
+                        if (summary.photoCount > 0) {
+                            StatusPill(
+                                text = "${PersianFormatters.toPersianDigits(summary.photoCount)} عکس",
+                                containerColor = RosePetalContainer,
+                                contentColor = VelvetMulberry,
+                                icon = Icons.Rounded.Collections
+                            )
+                        }
+                        if (summary.unpaidBalance > 0L) {
+                            StatusPill(
+                                text = "مانده‌دار",
+                                containerColor = CoralAlertContainer,
+                                contentColor = CoralAlert
+                            )
+                        }
                     }
                 }
 
-                Text(
-                    text = client.preferredStyle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MauveTaupeText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "باز کردن پرونده",
+                    tint = MauveTaupeText
                 )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    summary.serviceCategories.forEach { category ->
-                        ServiceCategoryPill(category = category)
-                    }
-                    StatusPill(
-                        text = if (summary.visitCount == 0) "بدون سابقه" else "${PersianFormatters.toPersianDigits(summary.visitCount)} مراجعه",
-                        containerColor = SoftBlushSurface,
-                        contentColor = EspressoPlumInk,
-                        icon = Icons.Rounded.History
-                    )
-                    if (summary.photoCount > 0) {
-                        StatusPill(
-                            text = "${PersianFormatters.toPersianDigits(summary.photoCount)} عکس",
-                            containerColor = RosePetalContainer,
-                            contentColor = VelvetMulberry,
-                            icon = Icons.Rounded.Collections
-                        )
-                    }
-                    if (summary.unpaidBalance > 0L) {
-                        StatusPill(
-                            text = "مانده‌دار",
-                            containerColor = CoralAlertContainer,
-                            contentColor = CoralAlert
-                        )
-                    }
-                }
             }
-
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = "باز کردن پرونده",
-                tint = MauveTaupeText
-            )
         }
     }
 }

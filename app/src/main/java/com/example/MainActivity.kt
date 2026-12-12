@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -40,6 +42,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.PaymentMethod
 import com.example.data.local.RozetDatabase
 import com.example.data.repository.RozetRepository
+import com.example.ui.AppStage
 import com.example.ui.RozetViewModel
 import com.example.ui.StudioSheet
 import com.example.ui.components.FullScreenPhotoLightbox
@@ -55,6 +58,7 @@ import com.example.ui.sheets.NewClientBottomSheet
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RozetTheme
 import com.example.ui.theme.VelvetDockBg
+import com.example.ui.theme.rememberReducedMotionEnabled
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,13 +74,18 @@ class MainActivity : ComponentActivity() {
             )
         )
 
-        val database = RozetDatabase.getInstance(applicationContext)
-        val repository = RozetRepository(database.rozetDao())
+        val realDatabase = RozetDatabase.getRealInstance(applicationContext)
+        val realRepository = RozetRepository(realDatabase.rozetDao())
 
         setContent {
             RozetTheme {
                 val viewModel: RozetViewModel = viewModel(
-                    factory = RozetViewModel.Factory(repository)
+                    factory = RozetViewModel.Factory(
+                        realRepository = realRepository,
+                        createIsolatedDemoDb = {
+                            RozetDatabase.createIsolatedDemoInstance(applicationContext)
+                        }
+                    )
                 )
                 RozetStudioApp(viewModel = viewModel)
             }
@@ -84,8 +93,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun RozetStudioApp(viewModel: RozetViewModel) {
+    val reduceMotion = rememberReducedMotionEnabled()
+
+    val isDemoMode by viewModel.isDemoMode.collectAsStateWithLifecycle()
+    val appStage by viewModel.appStage.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val isQuickMenuOpen by viewModel.isQuickMenuOpen.collectAsStateWithLifecycle()
     val selectedDayOffset by viewModel.selectedDayOffset.collectAsStateWithLifecycle()
@@ -99,7 +113,6 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     val appointments by viewModel.selectedDayAppointments.collectAsStateWithLifecycle()
     val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
     val selectedClientDetail by viewModel.selectedClientDetail.collectAsStateWithLifecycle()
-    val freshVisitWorkspace by viewModel.freshVisitWorkspace.collectAsStateWithLifecycle()
     val isSubmittingVisit by viewModel.isSubmittingVisit.collectAsStateWithLifecycle()
     val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
     val pendingDeposits by viewModel.pendingDeposits.collectAsStateWithLifecycle()
@@ -120,72 +133,169 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Main Tabbed Experience
-        AnimatedContent(
-            targetState = selectedTab,
-            transitionSpec = {
-                fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(160))
-            },
-            label = "main_tab_transition"
-        ) { tab ->
-            when (tab) {
-                StudioTab.TODAY -> TodayScheduleScreen(
-                    selectedDayOffset = selectedDayOffset,
-                    scheduleFilter = scheduleFilter,
-                    appointments = appointments,
-                    payments = paymentsWithClients,
-                    onSelectDayOffset = viewModel::selectDayOffset,
-                    onSelectFilter = viewModel::selectScheduleFilter,
-                    onOpenClientProfile = viewModel::openClientProfile,
-                    onStartFreshVisitFromAppointment = { item ->
-                        viewModel.openFreshVisitWorkspace(
-                            clientId = item.client.id,
-                            linkedAppointment = item.appointment,
-                            serviceCategory = item.appointment.serviceCategory,
-                            startedFromPriorSession = item.lastSameServiceVisit != null
+        // Signature Spatial Continuity Stage:
+        // 1. MainTabs <-> ClientProfile (tapped card expands directly into Profile Header)
+        // 2. ClientProfile <-> FreshVisit (history/reference card transforms into Top Reference Ribbon)
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+            val sharedScope = this
+
+            AnimatedContent(
+                targetState = appStage,
+                transitionSpec = {
+                    if (reduceMotion) {
+                        fadeIn(tween(120)) togetherWith fadeOut(tween(100))
+                    } else {
+                        fadeIn(animationSpec = tween(240)) togetherWith fadeOut(animationSpec = tween(180))
+                    }
+                },
+                label = "rozet_spatial_stage"
+            ) { stage ->
+                val animatedScope = this
+
+                when (stage) {
+                    AppStage.MainTabs -> {
+                        when (selectedTab) {
+                            StudioTab.TODAY -> TodayScheduleScreen(
+                                selectedDayOffset = selectedDayOffset,
+                                scheduleFilter = scheduleFilter,
+                                appointments = appointments,
+                                payments = paymentsWithClients,
+                                totalClientCount = allClients.size,
+                                isDemoMode = isDemoMode,
+                                reduceMotion = reduceMotion,
+                                sharedTransitionScope = sharedScope,
+                                animatedVisibilityScope = animatedScope,
+                                onSelectDayOffset = viewModel::selectDayOffset,
+                                onSelectFilter = viewModel::selectScheduleFilter,
+                                onOpenClientProfile = viewModel::openClientProfile,
+                                onStartFreshVisitFromAppointment = { item ->
+                                    viewModel.openFreshVisitWorkspace(
+                                        clientId = item.client.id,
+                                        linkedAppointment = item.appointment,
+                                        serviceCategory = item.appointment.serviceCategory,
+                                        startedFromPriorSession = item.lastSameServiceVisit != null
+                                    )
+                                },
+                                onStartAppointment = viewModel::markAppointmentInProgress,
+                                onAddAppointment = { viewModel.openNewAppointmentSheet() },
+                                onAddClient = { viewModel.openNewClientSheet() },
+                                onEnterDemoMode = viewModel::enterDemoMode,
+                                onExitDemoMode = viewModel::exitDemoMode
+                            )
+
+                            StudioTab.CLIENTS -> ClientsDirectoryScreen(
+                                searchQuery = clientSearchQuery,
+                                selectedFilter = clientFilter,
+                                clients = clientSummaries,
+                                allVisits = allVisits,
+                                isDemoMode = isDemoMode,
+                                reduceMotion = reduceMotion,
+                                sharedTransitionScope = sharedScope,
+                                animatedVisibilityScope = animatedScope,
+                                onSearchChange = viewModel::updateClientSearch,
+                                onSelectFilter = viewModel::selectClientFilter,
+                                onOpenClientProfile = viewModel::openClientProfile,
+                                onOpenPhotoLightbox = viewModel::openPhotoLightbox,
+                                onAddClient = { viewModel.openNewClientSheet() },
+                                onEnterDemoMode = viewModel::enterDemoMode,
+                                onExitDemoMode = viewModel::exitDemoMode
+                            )
+
+                            StudioTab.FINANCE -> FinanceLedgerScreen(
+                                payments = paymentsWithClients,
+                                pendingDeposits = pendingDeposits,
+                                allVisits = allVisits,
+                                selectedMethodFilter = financeMethodFilter,
+                                isDemoMode = isDemoMode,
+                                reduceMotion = reduceMotion,
+                                sharedTransitionScope = sharedScope,
+                                animatedVisibilityScope = animatedScope,
+                                onSelectMethodFilter = viewModel::selectFinanceMethodFilter,
+                                onOpenClientProfile = viewModel::openClientProfile,
+                                onExitDemoMode = viewModel::exitDemoMode
+                            )
+                        }
+                    }
+
+                    is AppStage.ClientProfile -> {
+                        val detail = selectedClientDetail
+                        if (detail != null && detail.client.id == stage.clientId) {
+                            ClientProfileScreen(
+                                detail = detail,
+                                sourceCardKey = stage.sourceCardKey,
+                                reduceMotion = reduceMotion,
+                                sharedTransitionScope = sharedScope,
+                                animatedVisibilityScope = animatedScope,
+                                onBack = viewModel::navigateBackFromProfile,
+                                onStartFromPriorSession = { category, linkedAppt, sharedRefKey, refVisitId ->
+                                    viewModel.openFreshVisitWorkspace(
+                                        clientId = detail.client.id,
+                                        linkedAppointment = linkedAppt,
+                                        serviceCategory = category,
+                                        startedFromPriorSession = refVisitId != null ||
+                                            detail.latestCompletedVisitFor(category) != null,
+                                        sharedReferenceKey = sharedRefKey,
+                                        referenceVisitId = refVisitId
+                                    )
+                                },
+                                onBookNewAppointment = {
+                                    viewModel.openNewAppointmentSheet(clientId = detail.client.id)
+                                },
+                                onOpenPhotoLightbox = viewModel::openPhotoLightbox,
+                                onSettleVisitBalance = { visitId, remaining ->
+                                    viewModel.settleBalance(
+                                        visitId = visitId,
+                                        remainingAmount = remaining,
+                                        method = PaymentMethod.CARD_POS
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    is AppStage.FreshVisit -> {
+                        FreshVisitStudioCanvas(
+                            workspace = stage.workspace,
+                            clients = allClients,
+                            allVisits = allVisits,
+                            allAppointments = allAppointments,
+                            isSubmitting = isSubmittingVisit,
+                            reduceMotion = reduceMotion,
+                            sharedTransitionScope = sharedScope,
+                            animatedVisibilityScope = animatedScope,
+                            onDismiss = viewModel::closeFreshVisitWorkspace,
+                            onOpenPhotoLightbox = viewModel::openPhotoLightbox,
+                            onSubmit = viewModel::submitFreshVisit
                         )
-                    },
-                    onStartAppointment = viewModel::markAppointmentInProgress,
-                    onAddAppointment = { viewModel.openNewAppointmentSheet() }
-                )
-
-                StudioTab.CLIENTS -> ClientsDirectoryScreen(
-                    searchQuery = clientSearchQuery,
-                    selectedFilter = clientFilter,
-                    clients = clientSummaries,
-                    allVisits = allVisits,
-                    onSearchChange = viewModel::updateClientSearch,
-                    onSelectFilter = viewModel::selectClientFilter,
-                    onOpenClientProfile = viewModel::openClientProfile,
-                    onOpenPhotoLightbox = viewModel::openPhotoLightbox
-                )
-
-                StudioTab.FINANCE -> FinanceLedgerScreen(
-                    payments = paymentsWithClients,
-                    pendingDeposits = pendingDeposits,
-                    allVisits = allVisits,
-                    selectedMethodFilter = financeMethodFilter,
-                    onSelectMethodFilter = viewModel::selectFinanceMethodFilter,
-                    onOpenClientProfile = viewModel::openClientProfile
-                )
+                    }
+                }
             }
         }
 
-        // Signature Floating Morphing Bottom Bar + Anchored Blooming Action Menu
+        // Signature Floating Morphing Capsule Dock + Anchored Blooming Action Menu
         AnimatedVisibility(
-            visible = selectedClientDetail == null && freshVisitWorkspace == null,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
-                initialOffsetY = { it / 2 }
-            ) + fadeIn(tween(180)),
-            exit = slideOutVertically(
-                animationSpec = tween(180),
-                targetOffsetY = { it / 2 }
-            ) + fadeOut(tween(140))
+            visible = appStage is AppStage.MainTabs,
+            enter = if (reduceMotion) {
+                fadeIn(tween(110))
+            } else {
+                slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+                    initialOffsetY = { it / 2 }
+                ) + fadeIn(tween(180))
+            },
+            exit = if (reduceMotion) {
+                fadeOut(tween(90))
+            } else {
+                slideOutVertically(
+                    animationSpec = tween(170),
+                    targetOffsetY = { it / 2 }
+                ) + fadeOut(tween(130))
+            }
         ) {
             RozetMorphingBottomBarOverlay(
                 selectedTab = selectedTab,
                 isMenuOpen = isQuickMenuOpen,
+                reduceMotion = reduceMotion,
                 onSelectTab = viewModel::selectTab,
                 onToggleMenu = viewModel::toggleQuickMenu,
                 onDismissMenu = viewModel::dismissQuickMenu,
@@ -193,71 +303,6 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                 onNewAppointment = { viewModel.openNewAppointmentSheet() },
                 onNewClient = { viewModel.openNewClientSheet() }
             )
-        }
-
-        // Shared Client Profile Overlay
-        AnimatedVisibility(
-            visible = selectedClientDetail != null,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
-                initialOffsetY = { it / 6 }
-            ) + fadeIn(tween(200)),
-            exit = slideOutVertically(
-                animationSpec = tween(180),
-                targetOffsetY = { it / 6 }
-            ) + fadeOut(tween(160))
-        ) {
-            selectedClientDetail?.let { detail ->
-                ClientProfileScreen(
-                    detail = detail,
-                    onBack = viewModel::closeClientProfile,
-                    onStartFromPriorSession = { category, linkedAppt ->
-                        viewModel.openFreshVisitWorkspace(
-                            clientId = detail.client.id,
-                            linkedAppointment = linkedAppt,
-                            serviceCategory = category,
-                            startedFromPriorSession = detail.latestCompletedVisitFor(category) != null
-                        )
-                    },
-                    onBookNewAppointment = {
-                        viewModel.openNewAppointmentSheet(clientId = detail.client.id)
-                    },
-                    onOpenPhotoLightbox = viewModel::openPhotoLightbox,
-                    onSettleVisitBalance = { visitId, remaining ->
-                        viewModel.settleBalance(
-                            visitId = visitId,
-                            remainingAmount = remaining,
-                            method = PaymentMethod.CARD_POS
-                        )
-                    }
-                )
-            }
-        }
-
-        // Signature Choreographed Workspace: "برگهٔ تازه، مرجع قبلی"
-        AnimatedVisibility(
-            visible = freshVisitWorkspace != null,
-            enter = slideInVertically(
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
-                initialOffsetY = { it / 5 }
-            ) + fadeIn(tween(200)),
-            exit = slideOutVertically(
-                animationSpec = tween(200),
-                targetOffsetY = { it / 5 }
-            ) + fadeOut(tween(150))
-        ) {
-            freshVisitWorkspace?.let { workspace ->
-                FreshVisitStudioCanvas(
-                    workspace = workspace,
-                    clients = allClients,
-                    allVisits = allVisits,
-                    allAppointments = allAppointments,
-                    isSubmitting = isSubmittingVisit,
-                    onDismiss = viewModel::closeFreshVisitWorkspace,
-                    onOpenPhotoLightbox = viewModel::openPhotoLightbox,
-                    onSubmit = viewModel::submitFreshVisit
-                )
-            }
         }
 
         // Editorial top confirmation toast

@@ -1,7 +1,6 @@
 package com.example
 
 import android.content.Context
-import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppointmentStatus
 import com.example.data.local.PaymentMethod
@@ -31,17 +30,16 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `recording new visit appends without overwriting prior history and applies deposit once`() = runBlocking {
+    fun `recording new visit appends without overwriting prior history and keeps deposit on its received date`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = Room.inMemoryDatabaseBuilder(context, RozetDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
+        val db = RozetDatabase.createIsolatedDemoInstance(context)
         try {
             val repo = RozetRepository(db.rozetDao())
-            repo.ensureSeeded()
+            repo.seedDemoDataIfEmpty()
 
-            val todayAppointments = repo.observeAppointmentsForDate(PersianFormatters.todayDateKey()).first()
-            assertTrue("Expected seeded today appointments", todayAppointments.isNotEmpty())
+            val todayKey = PersianFormatters.todayDateKey()
+            val todayAppointments = repo.observeAppointmentsForDate(todayKey).first()
+            assertTrue("Expected seeded demo today appointments", todayAppointments.isNotEmpty())
 
             val niloofarAppt = todayAppointments.first { it.client.fullName == "نیلوفر کریمی" }
             val beforeDetail = repo.observeClientDetail(niloofarAppt.client.id).first()!!
@@ -74,7 +72,7 @@ class ExampleRobolectricTest {
             assertEquals(200_000L, newestVisit.depositApplied)
             assertEquals(700_000L, newestVisit.paidAmount)
 
-            val updatedAppts = repo.observeAppointmentsForDate(PersianFormatters.todayDateKey()).first()
+            val updatedAppts = repo.observeAppointmentsForDate(todayKey).first()
             val updatedNiloofar = updatedAppts.first { it.appointment.id == niloofarAppt.appointment.id }
             assertEquals(AppointmentStatus.COMPLETED, updatedNiloofar.appointment.status)
             assertEquals(firstId, updatedNiloofar.appointment.depositAppliedVisitId)

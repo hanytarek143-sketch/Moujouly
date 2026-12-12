@@ -366,3 +366,64 @@ fun FullScreenPhotoLightbox(
         }
     }
 }
+
+@Composable
+fun DemoModeBanner(
+    onExitDemoMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("demo_mode_banner"),
+        shape = RoundedCornerShape(18.dp),
+        color = VelvetDockBg,
+        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = ChampagneGoldContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "حالت دمو • داده‌های آزمایشی جدا از دفتر واقعی",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ChampagneGoldContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onExitDemoMode)
+                    .testTag("exit_demo_mode_button"),
+                shape = RoundedCornerShape(50),
+                color = RosePetalContainer
+            ) {
+                Text(
+                    text = "خروج به دفتر واقعی",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OnRosePetal,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+

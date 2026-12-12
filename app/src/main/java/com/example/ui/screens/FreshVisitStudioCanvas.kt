@@ -6,6 +6,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -118,6 +121,7 @@ import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.StudioMotionSpecs
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
@@ -154,7 +158,7 @@ private val oxidantPresets = listOf("اکسیدان ۶٪ • ۱ به ۱.۵", "ا
  * - Real private photos only (no sample picker), copied into persistent app-private filesDir.
  * - Displays and deducts an appointment's unapplied deposit strictly ONCE.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun FreshVisitStudioCanvas(
     workspace: FreshVisitWorkspace,
@@ -162,6 +166,9 @@ fun FreshVisitStudioCanvas(
     allVisits: List<VisitEntity>,
     allAppointments: List<AppointmentEntity>,
     isSubmitting: Boolean,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onDismiss: () -> Unit,
     onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
     onSubmit: (FreshVisitSubmission) -> Unit,
@@ -173,13 +180,15 @@ fun FreshVisitStudioCanvas(
     val coroutineScope = rememberCoroutineScope()
     val todayKey = remember { PersianFormatters.todayDateKey() }
 
-    // Choreographed 2-beat entrance animation ("prior card docks -> fresh sheet unfurls")
-    var referenceDocked by remember(workspace.submissionKey) { mutableStateOf(false) }
-    var freshSheetRevealed by remember(workspace.submissionKey) { mutableStateOf(false) }
-    LaunchedEffect(workspace.submissionKey) {
-        referenceDocked = true
-        delay(95L)
-        freshSheetRevealed = true
+    // Motion #2 Beat 2: Fresh Silk Porcelain Sheet unfurls right beneath the morphed Reference Ribbon
+    var freshSheetRevealed by remember(workspace.submissionKey, reduceMotion) {
+        mutableStateOf(reduceMotion)
+    }
+    LaunchedEffect(workspace.submissionKey, reduceMotion) {
+        if (!reduceMotion) {
+            delay(85L)
+            freshSheetRevealed = true
+        }
     }
 
     var selectedClientId by remember(workspace.submissionKey, clients) {
@@ -226,13 +235,23 @@ fun FreshVisitStudioCanvas(
         }
     }
 
-    // Last COMPLETED visit of the EXACT SAME service category for this client
-    val referenceVisit = remember(allVisits, selectedClientId, serviceCategory) {
+    // Resolve the specific clicked history card if matching current client + service,
+    // otherwise fall back to the latest COMPLETED visit of the EXACT SAME service category.
+    val referenceVisit = remember(allVisits, selectedClientId, serviceCategory, workspace.referenceVisitId) {
         if (selectedClientId == null) null
-        else allVisits.firstOrNull {
-            it.clientId == selectedClientId &&
-                it.serviceCategory == serviceCategory &&
-                it.isCompleted
+        else {
+            val explicitRef = workspace.referenceVisitId?.let { refId ->
+                allVisits.firstOrNull {
+                    it.id == refId &&
+                        it.clientId == selectedClientId &&
+                        it.serviceCategory == serviceCategory
+                }
+            }
+            explicitRef ?: allVisits.firstOrNull {
+                it.clientId == selectedClientId &&
+                    it.serviceCategory == serviceCategory &&
+                    it.isCompleted
+            }
         }
     }
 
@@ -501,32 +520,30 @@ fun FreshVisitStudioCanvas(
                     )
                 }
 
-                // BEAT 1: Choreographed Prior Session Reference Card ("مرجع جلسهٔ قبلی")
-                val refScale by animateFloatAsState(
-                    targetValue = if (referenceDocked) 1f else 0.93f,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
-                    label = "ref_dock_scale"
-                )
-                val refAlpha by animateFloatAsState(
-                    targetValue = if (referenceDocked) 1f else 0f,
-                    animationSpec = tween(240),
-                    label = "ref_dock_alpha"
-                )
-
+                // MOTION #2 DESTINATION: Prior Session / History Card morphed directly into Top Reference Ribbon
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp, vertical = 8.dp)
-                        .graphicsLayer {
-                            scaleX = refScale
-                            scaleY = refScale
-                            alpha = refAlpha
-                        }
                 ) {
+                    val activeSharedRefKey = if (
+                        !reduceMotion &&
+                        workspace.sharedReferenceKey != null &&
+                        selectedClientId == workspace.initialClientId
+                    ) {
+                        workspace.sharedReferenceKey
+                    } else {
+                        null
+                    }
+
                     AnimatedContent(
                         targetState = referenceVisit,
                         transitionSpec = {
-                            (fadeIn(tween(220)) + slideInVertically { -it / 6 }) togetherWith fadeOut(tween(150))
+                            if (reduceMotion) {
+                                fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+                            } else {
+                                (fadeIn(tween(220)) + slideInVertically { -it / 8 }) togetherWith fadeOut(tween(140))
+                            }
                         },
                         label = "reference_visit_switcher"
                     ) { ref ->
@@ -537,6 +554,10 @@ fun FreshVisitStudioCanvas(
                                 serviceCategory = serviceCategory,
                                 carriedKeys = carriedKeys,
                                 expanded = referenceExpanded,
+                                sharedRefKey = activeSharedRefKey,
+                                reduceMotion = reduceMotion,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope,
                                 onToggleExpand = { referenceExpanded = !referenceExpanded },
                                 onToggleDetail = { key -> toggleCarryDetail(key, ref) },
                                 onCarryAll = { carryAllTechnicalDetails(ref) },
@@ -549,7 +570,11 @@ fun FreshVisitStudioCanvas(
                         } else {
                             NoPriorReferenceCanopyCard(
                                 clientName = selectedClient?.fullName ?: "مشتری",
-                                serviceCategory = serviceCategory
+                                serviceCategory = serviceCategory,
+                                sharedRefKey = activeSharedRefKey,
+                                reduceMotion = reduceMotion,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope
                             )
                         }
                     }
@@ -590,13 +615,20 @@ fun FreshVisitStudioCanvas(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // BEAT 2: Fresh Silk Porcelain Sheet unfurling smoothly beneath the Reference Canopy
+                // BEAT 2: Fresh Silk Porcelain Sheet unfurling smoothly beneath the Reference Ribbon
                 AnimatedVisibility(
                     visible = freshSheetRevealed,
-                    enter = slideInVertically(
-                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 340f),
-                        initialOffsetY = { it / 5 }
-                    ) + fadeIn(tween(220))
+                    enter = if (reduceMotion) {
+                        fadeIn(tween(110))
+                    } else {
+                        expandVertically(
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
+                            expandFrom = Alignment.Top
+                        ) + slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
+                            initialOffsetY = { it / 8 }
+                        ) + fadeIn(tween(200))
+                    }
                 ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -762,14 +794,17 @@ fun FreshVisitStudioCanvas(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
+                                                    val depositDateText = activeAppointment?.depositReceivedJalaliLabel
+                                                        ?.let { " (دریافت‌شده در $it)" }
+                                                        ?: ""
                                                     Text(
-                                                        text = "بیعانهٔ همین نوبت (یک‌بار اعمال می‌شود)",
+                                                        text = "بیعانهٔ این نوبت$depositDateText",
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = OnChampagneGold,
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                     Text(
-                                                        text = "در ثبت نهایی فقط یک بار از مانده کم می‌شود",
+                                                        text = "فقط یک بار از مانده کم می‌شود و دوباره درآمد امروز حساب نمی‌شود",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MauveTaupeText
                                                     )
@@ -1034,7 +1069,7 @@ fun FreshVisitStudioCanvas(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 private fun PriorReferenceCanopyCard(
     clientName: String,
@@ -1042,6 +1077,10 @@ private fun PriorReferenceCanopyCard(
     serviceCategory: String,
     carriedKeys: Set<String>,
     expanded: Boolean,
+    sharedRefKey: String?,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
     onToggleExpand: () -> Unit,
     onToggleDetail: (String) -> Unit,
     onCarryAll: () -> Unit,
@@ -1081,15 +1120,36 @@ private fun PriorReferenceCanopyCard(
         }
     }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(spring(dampingRatio = 0.80f, stiffness = 380f))
-            .testTag("prior_reference_card"),
-        shape = RoundedCornerShape(26.dp),
-        color = Color(0xFF3A1D2B),
-        border = BorderStroke(1.dp, ChampagneGoldContainer.copy(alpha = 0.30f))
-    ) {
+    with(sharedTransitionScope) {
+        val ribbonSharedMod = if (sharedRefKey == null || reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "ref_card_$sharedRefKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+        )
+        val photoSharedMod = if (sharedRefKey == null || reduceMotion) Modifier else Modifier.sharedElement(
+            state = rememberSharedContentState(key = "ref_photo_$sharedRefKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+        )
+        val titleSharedMod = if (sharedRefKey == null || reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "ref_title_$sharedRefKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+        )
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(ribbonSharedMod)
+                .animateContentSize(
+                    if (reduceMotion) tween(110) else spring(dampingRatio = 0.80f, stiffness = 380f)
+                )
+                .testTag("prior_reference_card"),
+            shape = RoundedCornerShape(26.dp),
+            color = Color(0xFF3A1D2B),
+            border = BorderStroke(1.dp, ChampagneGoldContainer.copy(alpha = 0.34f))
+        ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1140,6 +1200,7 @@ private fun PriorReferenceCanopyCard(
                             Box(
                                 modifier = Modifier
                                     .size(70.dp)
+                                    .then(photoSharedMod)
                                     .clip(RoundedCornerShape(18.dp))
                                     .clickable(onClick = onOpenReferencePhoto)
                                     .testTag("reference_photo_preview")
@@ -1173,7 +1234,8 @@ private fun PriorReferenceCanopyCard(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Color.White,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = titleSharedMod
                             )
                             Text(
                                 text = "روی هر جزئیات فنی بزنید تا به برگهٔ امروز منتقل شود (مبلغ و عکس منتقل نمی‌شود)",
@@ -1257,55 +1319,70 @@ private fun PriorReferenceCanopyCard(
                     }
                 }
             }
+            }
         }
     }
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun NoPriorReferenceCanopyCard(
     clientName: String,
-    serviceCategory: String
+    serviceCategory: String,
+    sharedRefKey: String?,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope
 ) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("no_prior_reference_card"),
-        shape = RoundedCornerShape(24.dp),
-        color = Color.White.copy(alpha = 0.09f),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-    ) {
-        Row(
+    with(sharedTransitionScope) {
+        val ribbonSharedMod = if (sharedRefKey == null || reduceMotion) Modifier else Modifier.sharedBounds(
+            sharedContentState = rememberSharedContentState(key = "ref_card_$sharedRefKey"),
+            animatedVisibilityScope = animatedVisibilityScope,
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+        )
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .then(ribbonSharedMod)
+                .testTag("no_prior_reference_card"),
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White.copy(alpha = 0.09f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(42.dp)
-                    .clip(CircleShape)
-                    .background(ChampagneGoldContainer.copy(alpha = 0.20f)),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = ChampagneGoldContainer,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "اولین مراجعهٔ «${ServiceCategory.label(serviceCategory)}» برای $clientName",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White
-                )
-                Text(
-                    text = "سابقهٔ قبلی در این خدمت ثبت نشده؛ با ثبت امروز اولین مرجع تخصصی ساخته می‌شود.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = RosePetalContainer.copy(alpha = 0.78f)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(ChampagneGoldContainer.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = ChampagneGoldContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "اولین مراجعهٔ «${ServiceCategory.label(serviceCategory)}» برای $clientName",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "سابقهٔ قبلی در این خدمت ثبت نشده؛ با ثبت امروز اولین مرجع تخصصی ساخته می‌شود.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = RosePetalContainer.copy(alpha = 0.78f)
+                    )
+                }
             }
         }
     }
