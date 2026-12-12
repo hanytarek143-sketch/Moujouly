@@ -1,0 +1,116 @@
+name: Android APK
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: Preview APK or signed release APK/AAB (artifacts only)
+        type: choice
+        options: [preview, release]
+        default: preview
+      version_name:
+        description: Required for release, e.g. 1.0.0
+        type: string
+      version_code:
+        description: Required for release; greater than the last distributed build
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Reject release requests outside main
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Signed release builds must be run on main"
+          exit 1
+
+      - name: Install Android SDK
+        run: sdkmanager --install 'platforms;android-36.1' 'build-tools;36.0.0'
+
+      - name: Test and build preview
+        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug -ProzetCiPreview=true
+
+      - name: Verify and package preview APK
+        run: |
+          sdk_bin="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p dist/preview
+          cp app/build/outputs/apk/debug/app-debug.apk dist/preview/Rozet-preview.apk
+          "$sdk_bin/apksigner" verify --print-certs dist/preview/Rozet-preview.apk
+          "$sdk_bin/aapt" dump badging dist/preview/Rozet-preview.apk | grep -F '.preview'
+          (cd dist/preview && sha256sum Rozet-preview.apk > SHA256SUMS)
+
+      - name: Upload preview APK
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'preview'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rozet-preview
+          path: dist/preview/
+          if-no-files-found: error
+
+      - name: Build signed release APK and AAB
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && github.ref == 'refs/heads/main'
+        env:
+          KEYSTORE_B64: ${{ secrets.ROZET_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ROZET_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ROZET_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ROZET_KEY_PASSWORD }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_B64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing signing configuration for $name; see docs/ANDROID-RELEASE.md"
+              exit 1
+            fi
+          done
+          if [[ ! "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Enter a version such as 1.0.0 or 1.0.0-beta.1"
+            exit 1
+          fi
+          if [[ ! "$VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || (( VERSION_CODE > 2100000000 )); then
+            echo "::error::Enter an integer version code between 1 and 2100000000"
+            exit 1
+          fi
+          umask 077
+          export KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/rozet-signing.XXXXXX")"
+          trap 'rm -f -- "$KEYSTORE_PATH"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          unset KEYSTORE_B64
+          bash gradlew --no-daemon :app:assembleRelease :app:bundleRelease \
+            -ProzetVersionName="$VERSION_NAME" -ProzetVersionCode="$VERSION_CODE"
+          sdk_bin="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p dist/release
+          cp app/build/outputs/apk/release/app-release.apk "dist/release/Rozet-${VERSION_NAME}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/release/Rozet-${VERSION_NAME}.aab"
+          "$sdk_bin/apksigner" verify --print-certs "dist/release/Rozet-${VERSION_NAME}.apk"
+          keytool -printcert -jarfile "dist/release/Rozet-${VERSION_NAME}.aab" >/dev/null
+          jarsigner -verify "dist/release/Rozet-${VERSION_NAME}.aab" >/dev/null
+          (cd dist/release && sha256sum ./*.apk ./*.aab > SHA256SUMS)
+
+      - name: Upload signed artifacts
+        if: github.event_name == 'workflow_dispatch' && inputs.build_type == 'release' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rozet-release
+          path: dist/release/
+          if-no-files-found: error
