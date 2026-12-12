@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">رُزِت</string>
+    <string name="studio_subtitle">دفتر کار حرفه‌ای ناخن</string>
+    <string name="tab_today">امروز</string>
+    <string name="tab_clients">مشتریان</string>
+    <string name="tab_finance">دفتر مالی</string>
+    <string name="action_quick_menu">منوی ثبت سریع</string>
+    <string name="action_record_visit">ثبت مراجعه و پرداخت</string>
+    <string name="action_new_appointment">نوبت جدید</string>
+    <string name="action_new_client">مشتری جدید</string>
+    <string name="action_back">بازگشت</string>
+    <string name="search_clients_hint">جستجوی نام، شماره یا سبک ناخن...</string>
+    <string name="visit_saved_message">مراجعه و پرداخت جدید بدون تغییر در سوابق قبلی ثبت شد</string>
+    <string name="appointment_saved_message">نوبت جدید در برنامه ثبت شد</string>
+    <string name="client_saved_message">پرونده مشتری جدید ساخته شد</string>
+    <string name="balance_settled_message">مانده حساب با موفقیت تسویه شد</string>
+</resources>

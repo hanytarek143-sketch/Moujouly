@@ -1,0 +1,6 @@
+{
+  "name": "رُزِت",
+  "description": "دفتر کار حرفه‌ای و راست‌چین برای ناخن‌کاران و متخصصان زیبایی؛ مدیریت نوبت‌های روز، پرونده و گالری عکس مشتریان، و ثبت سوابق مراجعه و پرداخت.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

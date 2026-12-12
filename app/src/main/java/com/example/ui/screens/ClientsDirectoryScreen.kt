@@ -1,0 +1,437 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PersonSearch
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.VisitEntity
+import com.example.data.repository.ClientSummary
+import com.example.ui.ClientFilter
+import com.example.ui.components.NailWorkPhoto
+import com.example.ui.components.StatusPill
+import com.example.ui.components.StudioFilterChip
+import com.example.ui.components.VipBadge
+import com.example.ui.theme.CoralAlert
+import com.example.ui.theme.CoralAlertContainer
+import com.example.ui.theme.EspressoPlumInk
+import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.MauveTaupeText
+import com.example.ui.theme.RosePetalContainer
+import com.example.ui.theme.RoseSandBorder
+import com.example.ui.theme.SilkPorcelain
+import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.VelvetDockBg
+import com.example.ui.theme.VelvetMulberry
+import com.example.util.PersianFormatters
+
+@Composable
+fun ClientsDirectoryScreen(
+    searchQuery: String,
+    selectedFilter: ClientFilter,
+    clients: List<ClientSummary>,
+    allVisits: List<VisitEntity>,
+    onSearchChange: (String) -> Unit,
+    onSelectFilter: (ClientFilter) -> Unit,
+    onOpenClientProfile: (Long) -> Unit,
+    onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clientNamesById = remember(clients) {
+        clients.associate { it.client.id to it.client.fullName }
+    }
+    val recentLookbook = remember(allVisits) {
+        allVisits.filter { !it.photoRef.isNullOrBlank() }.take(8)
+    }
+    val filteredClients = remember(clients, searchQuery, selectedFilter) {
+        val q = searchQuery.trim()
+        clients.filter { summary ->
+            val matchesFilter = when (selectedFilter) {
+                ClientFilter.ALL -> true
+                ClientFilter.VIP -> summary.client.isVip
+                ClientFilter.UNPAID -> summary.unpaidBalance > 0L
+            }
+            val matchesQuery = q.isEmpty() ||
+                summary.client.fullName.contains(q, ignoreCase = true) ||
+                summary.client.phone.contains(q, ignoreCase = true) ||
+                summary.client.preferredStyle.contains(q, ignoreCase = true) ||
+                summary.client.nailShape.contains(q, ignoreCase = true) ||
+                summary.client.formulaNotes.contains(q, ignoreCase = true)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(SilkPorcelain)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 14.dp,
+            bottom = 132.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item(key = "clients_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "پرونده‌ها و گالری کارها",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = VelvetMulberry
+                    )
+                    Text(
+                        text = "مشتریان استودیو",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = EspressoPlumInk
+                    )
+                }
+                StatusPill(
+                    text = "${PersianFormatters.toPersianDigits(clients.size)} مشتری",
+                    containerColor = RosePetalContainer,
+                    contentColor = VelvetMulberry
+                )
+            }
+        }
+
+        item(key = "search_bar") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = {
+                    Text(
+                        text = "جستجوی نام، شماره یا سبک ناخن...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MauveTaupeText
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "جستجو",
+                        tint = VelvetMulberry
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "پاک کردن جستجو",
+                                tint = MauveTaupeText
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = IvoryCard,
+                    unfocusedContainerColor = IvoryCard,
+                    focusedBorderColor = VelvetMulberry,
+                    unfocusedBorderColor = RoseSandBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("clients_search_input")
+            )
+        }
+
+        item(key = "filter_chips") {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(ClientFilter.entries) { filter ->
+                    StudioFilterChip(
+                        label = filter.label,
+                        selected = filter == selectedFilter,
+                        onClick = { onSelectFilter(filter) },
+                        modifier = Modifier.testTag("client_filter_${filter.name.lowercase()}")
+                    )
+                }
+            }
+        }
+
+        if (searchQuery.isBlank() && recentLookbook.isNotEmpty()) {
+            item(key = "lookbook_strip") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "گالری آخرین مدل‌های ثبت‌شده",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = EspressoPlumInk
+                        )
+                        Text(
+                            text = "${PersianFormatters.toPersianDigits(recentLookbook.size)} عکس",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MauveTaupeText
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(recentLookbook, key = { it.id }) { visit ->
+                            val ownerName = clientNamesById[visit.clientId] ?: "مشتری"
+                            LookbookPreviewTile(
+                                visit = visit,
+                                clientName = ownerName,
+                                onClick = { onOpenPhotoLightbox(visit, ownerName) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (filteredClients.isEmpty()) {
+            item(key = "empty_clients") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = IvoryCard,
+                    border = BorderStroke(1.dp, RoseSandBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .background(RosePetalContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonSearch,
+                                contentDescription = null,
+                                tint = VelvetMulberry
+                            )
+                        }
+                        Text(
+                            text = "مشتری با این مشخصات پیدا نشد",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = EspressoPlumInk
+                        )
+                        Text(
+                            text = "عبارت جستجو یا فیلتر انتخابی را تغییر دهید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MauveTaupeText
+                        )
+                    }
+                }
+            }
+        } else {
+            items(filteredClients, key = { it.client.id }) { summary ->
+                ClientDirectoryCard(
+                    summary = summary,
+                    onClick = { onOpenClientProfile(summary.client.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LookbookPreviewTile(
+    visit: VisitEntity,
+    clientName: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .width(152.dp)
+            .height(118.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .testTag("lookbook_photo_${visit.id}"),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, RoseSandBorder)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            NailWorkPhoto(
+                photoRef = visit.photoRef,
+                contentDescription = "$clientName - ${visit.serviceTitle}",
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.Transparent,
+                                VelvetDockBg.copy(alpha = 0.82f)
+                            )
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = clientName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = visit.serviceTitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RosePetalContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClientDirectoryCard(
+    summary: ClientSummary,
+    onClick: () -> Unit
+) {
+    val client = summary.client
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+            .testTag("client_card_${client.id}"),
+        shape = RoundedCornerShape(24.dp),
+        color = IvoryCard,
+        border = BorderStroke(1.dp, RoseSandBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            NailWorkPhoto(
+                photoRef = summary.latestPhotoRef,
+                contentDescription = client.fullName,
+                modifier = Modifier
+                    .size(66.dp)
+                    .clip(RoundedCornerShape(20.dp))
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = client.fullName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = EspressoPlumInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (client.isVip) {
+                        VipBadge()
+                    }
+                }
+
+                Text(
+                    text = "${client.nailShape} • ${client.preferredStyle}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MauveTaupeText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusPill(
+                        text = "${PersianFormatters.toPersianDigits(summary.visitCount)} مراجعه",
+                        containerColor = SoftBlushSurface,
+                        contentColor = EspressoPlumInk,
+                        icon = Icons.Rounded.History
+                    )
+                    StatusPill(
+                        text = "${PersianFormatters.toPersianDigits(summary.photoCount)} عکس",
+                        containerColor = RosePetalContainer,
+                        contentColor = VelvetMulberry,
+                        icon = Icons.Rounded.Collections
+                    )
+                    if (summary.unpaidBalance > 0L) {
+                        StatusPill(
+                            text = "مانده‌دار",
+                            containerColor = CoralAlertContainer,
+                            contentColor = CoralAlert
+                        )
+                    }
+                }
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "باز کردن پرونده",
+                tint = MauveTaupeText
+            )
+        }
+    }
+}
