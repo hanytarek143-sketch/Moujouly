@@ -7,8 +7,11 @@ import com.example.data.local.AppointmentEntity
 import com.example.data.local.AppointmentStatus
 import com.example.data.local.ClientEntity
 import com.example.data.local.RozetDatabase
+import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
+import com.example.data.preferences.InMemoryProfessionStore
+import com.example.data.preferences.ProfessionStore
 import com.example.data.repository.AppointmentWithClient
 import com.example.data.repository.ClientDetail
 import com.example.data.repository.ClientSummary
@@ -87,8 +90,22 @@ sealed interface StudioSheet {
 @OptIn(ExperimentalCoroutinesApi::class)
 class RozetViewModel(
     private val realRepository: RozetRepository,
-    private val createIsolatedDemoDb: () -> RozetDatabase
+    private val createIsolatedDemoDb: () -> RozetDatabase,
+    private val professionStore: ProfessionStore = InMemoryProfessionStore()
 ) : ViewModel() {
+
+    private val initialProfessionConfig = professionStore.loadConfig()
+
+    private val _hasCompletedProfessionSetup = MutableStateFlow(initialProfessionConfig.hasCompletedSetup)
+    val hasCompletedProfessionSetup: StateFlow<Boolean> = _hasCompletedProfessionSetup.asStateFlow()
+
+    private val _enabledServices = MutableStateFlow(
+        initialProfessionConfig.enabledServices.ifEmpty { listOf(ServiceCategory.NAIL) }
+    )
+    val enabledServices: StateFlow<List<String>> = _enabledServices.asStateFlow()
+
+    private val _isMyServicesSheetOpen = MutableStateFlow(false)
+    val isMyServicesSheetOpen: StateFlow<Boolean> = _isMyServicesSheetOpen.asStateFlow()
 
     private var demoDatabase: RozetDatabase? = null
     private val _demoRepository = MutableStateFlow<RozetRepository?>(null)
@@ -305,18 +322,24 @@ class RozetViewModel(
     fun openFreshVisitWorkspace(
         clientId: Long? = null,
         linkedAppointment: AppointmentEntity? = null,
-        serviceCategory: String = linkedAppointment?.serviceCategory ?: ServiceCategory.NAIL,
+        serviceCategory: String? = null,
         startedFromPriorSession: Boolean = false,
         sharedReferenceKey: String? = null,
         referenceVisitId: Long? = null
     ) {
         _isQuickMenuOpen.value = false
         val currentProfile = _appStage.value as? AppStage.ClientProfile
+        val activeServices = _enabledServices.value.ifEmpty { listOf(ServiceCategory.NAIL) }
+        val resolvedCategory = when {
+            serviceCategory != null && serviceCategory in activeServices -> serviceCategory
+            linkedAppointment != null && linkedAppointment.serviceCategory in activeServices -> linkedAppointment.serviceCategory
+            else -> activeServices.first()
+        }
         val workspace = FreshVisitWorkspace(
             submissionKey = UUID.randomUUID().toString(),
             initialClientId = clientId ?: linkedAppointment?.clientId,
-            linkedAppointment = linkedAppointment,
-            initialServiceCategory = serviceCategory,
+            linkedAppointment = linkedAppointment?.takeIf { it.serviceCategory == resolvedCategory },
+            initialServiceCategory = resolvedCategory,
             startedFromPriorSession = startedFromPriorSession,
             sharedReferenceKey = sharedReferenceKey,
             referenceVisitId = referenceVisitId
@@ -326,6 +349,32 @@ class RozetViewModel(
             returnToClientId = currentProfile?.clientId,
             returnCardKey = currentProfile?.sourceCardKey
         )
+    }
+
+    fun openMyServicesSheet() {
+        _isQuickMenuOpen.value = false
+        _isMyServicesSheetOpen.value = true
+    }
+
+    fun dismissMyServicesSheet() {
+        _isMyServicesSheetOpen.value = false
+    }
+
+    fun saveSelectedServices(selected: List<String>, fromOnboarding: Boolean = false) {
+        val normalized = ServiceCatalog.normalizeEnabled(selected)
+        if (normalized.isEmpty()) {
+            _snackbarMessage.value = "حداقل یک خدمت را انتخاب کنید"
+            return
+        }
+        professionStore.saveSelectedServices(normalized)
+        _enabledServices.value = normalized
+        _hasCompletedProfessionSetup.value = true
+        _isMyServicesSheetOpen.value = false
+        _snackbarMessage.value = if (fromOnboarding) {
+            "دفتر کار موژولی متناسب با خدمات شما آماده شد ✨"
+        } else {
+            "خدمات من به‌روز شد؛ سوابق قبلی مشتریان دست‌نخورده ماندند"
+        }
     }
 
     fun closeFreshVisitWorkspace() {
@@ -544,11 +593,12 @@ class RozetViewModel(
 
     class Factory(
         private val realRepository: RozetRepository,
-        private val createIsolatedDemoDb: () -> RozetDatabase
+        private val createIsolatedDemoDb: () -> RozetDatabase,
+        private val professionStore: ProfessionStore
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return RozetViewModel(realRepository, createIsolatedDemoDb) as T
+            return RozetViewModel(realRepository, createIsolatedDemoDb, professionStore) as T
         }
     }
 }

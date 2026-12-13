@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.AppointmentEntity
 import com.example.data.local.PaymentMethod
 import com.example.data.local.PaymentStatus
+import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.data.repository.ClientDetail
@@ -84,6 +85,7 @@ import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
+import com.example.ui.components.extractTechnicalChipsForVisit
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.CoralAlert
@@ -109,6 +111,7 @@ import com.example.util.PersianFormatters
 @Composable
 fun ClientProfileScreen(
     detail: ClientDetail,
+    enabledServices: List<String>,
     sourceCardKey: String,
     reduceMotion: Boolean,
     sharedTransitionScope: SharedTransitionScope,
@@ -130,18 +133,23 @@ fun ClientProfileScreen(
 
     val context = LocalContext.current
     val client = detail.client
+    val activeServices = remember(enabledServices) {
+        enabledServices.ifEmpty { listOf(ServiceCategory.NAIL) }
+    }
     val todayKey = remember { PersianFormatters.todayDateKey() }
     val todayAppointment = remember(detail.appointments, todayKey) {
         detail.activeAppointmentForToday(todayKey)
     }
 
-    // Active service focus inside the shared Nail + Hair Color profile
-    var focusedService by remember(client.id, todayAppointment?.id) {
-        mutableStateOf(
-            todayAppointment?.serviceCategory
-                ?: detail.visits.firstOrNull()?.serviceCategory
-                ?: ServiceCategory.NAIL
-        )
+    // Active service focus strictly constrained to the specialist's currently enabled services
+    var focusedService by remember(client.id, todayAppointment?.id, activeServices) {
+        val preferred = when {
+            todayAppointment != null && todayAppointment.serviceCategory in activeServices -> todayAppointment.serviceCategory
+            detail.visits.firstOrNull { it.serviceCategory in activeServices } != null ->
+                detail.visits.first { it.serviceCategory in activeServices }.serviceCategory
+            else -> activeServices.first()
+        }
+        mutableStateOf(preferred)
     }
 
     val lastSameServiceVisit = remember(detail.visits, focusedService) {
@@ -460,26 +468,20 @@ fun ClientProfileScreen(
                             }
                         }
 
-                        // Service Category Toggle right inside Client Profile
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ProfileServiceSwitchPill(
-                                label = "ترمیم ناخن",
-                                selected = focusedService == ServiceCategory.NAIL,
-                                icon = Icons.Rounded.AutoAwesome,
-                                onClick = { focusedService = ServiceCategory.NAIL },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("profile_service_nail")
-                            )
-                            ProfileServiceSwitchPill(
-                                label = "رنگ مو",
-                                selected = focusedService == ServiceCategory.HAIR_COLOR,
-                                icon = Icons.Rounded.Brush,
-                                onClick = { focusedService = ServiceCategory.HAIR_COLOR },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("profile_service_hair")
-                            )
+                        // Service Category Toggle strictly showing specialist's enabled services
+                        if (activeServices.size > 1) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(activeServices, key = { it }) { categoryId ->
+                                    val spec = ServiceCatalog.specFor(categoryId)
+                                    ProfileServiceSwitchPill(
+                                        label = spec.shortLabel,
+                                        selected = focusedService == categoryId,
+                                        icon = spec.icon,
+                                        onClick = { focusedService = categoryId },
+                                        modifier = Modifier.testTag("profile_service_${categoryId.lowercase()}")
+                                    )
+                                }
+                            }
                         }
 
                         AnimatedContent(
@@ -522,15 +524,9 @@ fun ClientProfileScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = refTitleMod
                                             )
-                                            val previewSpecs = if (focusedService == ServiceCategory.HAIR_COLOR) {
-                                                listOf(refVisit.hairColorFormula, refVisit.hairOxidantRatio, refVisit.hairProcessingMinutes)
-                                                    .filter { it.isNotBlank() }
-                                                    .joinToString(" • ")
-                                            } else {
-                                                listOf(refVisit.nailShape, refVisit.nailBaseMaterial, refVisit.nailDesignCode)
-                                                    .filter { it.isNotBlank() }
-                                                    .joinToString(" • ")
-                                            }.ifBlank { refVisit.nailFormulaNote }
+                                            val previewSpecs = extractTechnicalChipsForVisit(refVisit)
+                                                .joinToString(" • ")
+                                                .ifBlank { refVisit.nailFormulaNote }
                                             if (previewSpecs.isNotBlank()) {
                                                 Text(
                                                     text = previewSpecs,
@@ -790,6 +786,7 @@ fun ClientProfileScreen(
                         visit = visit,
                         visitNumber = visitNumber,
                         historyRefKey = historyRefKey,
+                        canUseAsReferenceToday = visit.serviceCategory in activeServices,
                         isSettling = visit.id in settlingVisitIds,
                         reduceMotion = reduceMotion,
                         sharedTransitionScope = sharedTransitionScope,
@@ -894,7 +891,7 @@ private fun ProfileServiceSwitchPill(
         color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -957,6 +954,7 @@ private fun VisitHistoryCard(
     visit: VisitEntity,
     visitNumber: Int,
     historyRefKey: String,
+    canUseAsReferenceToday: Boolean,
     isSettling: Boolean,
     reduceMotion: Boolean,
     sharedTransitionScope: SharedTransitionScope,
@@ -969,13 +967,7 @@ private fun VisitHistoryCard(
     val isPaid = visit.paymentStatus == PaymentStatus.PAID || remaining == 0L
 
     val technicalChips = remember(visit) {
-        if (visit.serviceCategory == ServiceCategory.HAIR_COLOR) {
-            listOf(visit.hairColorFormula, visit.hairOxidantRatio, visit.hairProcessingMinutes, visit.hairCareNote)
-                .filter { it.isNotBlank() }
-        } else {
-            listOf(visit.nailShape, visit.nailBaseMaterial, visit.nailDesignCode)
-                .filter { it.isNotBlank() }
-        }
+        extractTechnicalChipsForVisit(visit)
     }
 
     with(sharedTransitionScope) {
@@ -1152,31 +1144,33 @@ private fun VisitHistoryCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = onUseAsReference)
-                                .testTag("start_from_history_visit_${visit.id}"),
-                            shape = RoundedCornerShape(12.dp),
-                            color = RosePetalContainer
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        if (canUseAsReferenceToday) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onUseAsReference)
+                                    .testTag("start_from_history_visit_${visit.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = RosePetalContainer
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.History,
-                                    contentDescription = null,
-                                    tint = OnRosePetal,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "مرجع امروز",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OnRosePetal,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = OnRosePetal,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "مرجع امروز",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OnRosePetal,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
 

@@ -97,11 +97,16 @@ import com.example.data.local.AppointmentEntity
 import com.example.data.local.AppointmentStatus
 import com.example.data.local.ClientEntity
 import com.example.data.local.PaymentMethod
+import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.data.repository.FreshVisitSubmission
 import com.example.ui.FreshVisitWorkspace
+import com.example.ui.components.BrowTechnicalSection
+import com.example.ui.components.LashExtensionTechnicalSection
+import com.example.ui.components.MakeupTechnicalSection
 import com.example.ui.components.NailWorkPhoto
+import com.example.ui.components.SkincareTechnicalSection
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.theme.AmberContainer
@@ -130,20 +135,6 @@ import com.example.util.PrivatePhotoStorage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val nailServiceSuggestions = listOf(
-    "ترمیم لمینت + فرنچ مرواریدی",
-    "ترمیم پلی‌ژل + بیبی‌بومر",
-    "ژلیش دست + کروم",
-    "مانیکور روسی و لمینت طبیعی"
-)
-
-private val hairServiceSuggestions = listOf(
-    "ریشه‌گیری و رنگساژ کاراملی",
-    "رنگ و لایت + اولاپلکس",
-    "رنگساژ دودی نسکافه‌ای",
-    "ترمیم ریشه و احیای سرد"
-)
-
 private val nailShapes = listOf("بادامی متوسط", "بیضی کلاسیک", "مربعی نرم", "بادامی باریک", "کوتاه طبیعی")
 private val oxidantPresets = listOf("اکسیدان ۶٪ • ۱ به ۱.۵", "اکسیدان ۹٪ • ۱ به ۱.۵", "اکسیدان ۳٪ • ۱ به ۲", "اکسیدان ۶٪ • ۱ به ۱")
 
@@ -152,8 +143,8 @@ private val oxidantPresets = listOf("اکسیدان ۶٪ • ۱ به ۱.۵", "ا
  *
  * - Smoothly docks the client's last completed visit of the SAME service category into an
  *   editorial Velvet-Champagne Reference Card at the top.
- * - Lets the specialist selectively pull ONLY desired technical fields (shape, base, formula,
- *   oxidant, processing time, care note) into today's fresh sheet.
+ * - Strictly renders only the specialist's enabled services and tailored technical forms
+ *   (Nail, Lash, Hair Color, Brow, Makeup, Skincare).
  * - Prior photo stays strictly as a visual reference — never auto-filled into today's visit.
  * - Total price, today's payment, and new photo ALWAYS start blank; full payment is NEVER defaulted.
  * - Real private photos only (no sample picker), copied into persistent app-private filesDir.
@@ -163,6 +154,7 @@ private val oxidantPresets = listOf("اکسیدان ۶٪ • ۱ به ۱.۵", "ا
 @Composable
 fun FreshVisitStudioCanvas(
     workspace: FreshVisitWorkspace,
+    enabledServices: List<String>,
     clients: List<ClientEntity>,
     allVisits: List<VisitEntity>,
     allAppointments: List<AppointmentEntity>,
@@ -202,8 +194,18 @@ fun FreshVisitStudioCanvas(
                 ?: clients.firstOrNull()?.id
         }
     }
+    val activeServices = remember(enabledServices) {
+        enabledServices.ifEmpty { listOf(ServiceCategory.NAIL) }
+    }
     var serviceCategory by rememberSaveable(workspace.submissionKey) {
-        mutableStateOf(workspace.initialServiceCategory)
+        mutableStateOf(
+            workspace.initialServiceCategory.takeIf { it in activeServices } ?: activeServices.first()
+        )
+    }
+    LaunchedEffect(activeServices) {
+        if (serviceCategory !in activeServices) {
+            serviceCategory = activeServices.first()
+        }
     }
     var referenceExpanded by rememberSaveable(workspace.submissionKey) { mutableStateOf(true) }
 
@@ -269,11 +271,7 @@ fun FreshVisitStudioCanvas(
     // Fresh Sheet form state — Notice: price, payment, and private photo ALWAYS start BLANK!
     var serviceTitle by rememberSaveable(workspace.submissionKey) {
         mutableStateOf(
-            activeAppointment?.serviceTitle ?: if (serviceCategory == ServiceCategory.HAIR_COLOR) {
-                "ریشه‌گیری و رنگساژ"
-            } else {
-                "ترمیم ناخن"
-            }
+            activeAppointment?.serviceTitle ?: ServiceCatalog.defaultTitleFor(serviceCategory)
         )
     }
 
@@ -287,6 +285,21 @@ fun FreshVisitStudioCanvas(
     var hairOxidantRatio by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
     var hairProcessingMinutes by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
     var hairCareNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+
+    // Lash extension specialized fields
+    var lashEyeMap by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var lashStyleTechnique by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var lashCurlThickness by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var lashAdhesiveNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+
+    // Shared specialized fields for Brow / Makeup / Skincare
+    var specialtyPrimarySpec by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var specialtySecondarySpec by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var specialtyCareNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+
+    // Next refill / session due date (Lash, Brow, Skincare)
+    var nextRefillJalaliLabel by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var nextRefillDateKey by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
 
     var generalNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
 
@@ -331,23 +344,15 @@ fun FreshVisitStudioCanvas(
         }
     }
 
+    val allPresetTitles = remember { ServiceCatalog.allDefaultAndPresetTitles() }
+
     fun switchServiceCategory(newCategory: String) {
         if (newCategory == serviceCategory) return
         serviceCategory = newCategory
         carriedKeys = emptySet()
-        // Update default title gently only if user hasn't customized or matches generic default
-        if (
-            serviceTitle.isBlank() ||
-            serviceTitle in nailServiceSuggestions ||
-            serviceTitle in hairServiceSuggestions ||
-            serviceTitle == "ترمیم ناخن" ||
-            serviceTitle == "ریشه‌گیری و رنگساژ"
-        ) {
-            serviceTitle = if (newCategory == ServiceCategory.HAIR_COLOR) {
-                "ریشه‌گیری و رنگساژ"
-            } else {
-                "ترمیم ناخن"
-            }
+        // Update default title gently only if user hasn't customized beyond known defaults/presets
+        if (serviceTitle.isBlank() || serviceTitle in allPresetTitles) {
+            serviceTitle = ServiceCatalog.defaultTitleFor(newCategory)
         }
     }
 
@@ -366,51 +371,48 @@ fun FreshVisitStudioCanvas(
             "hair_oxidant" -> hairOxidantRatio = if (adding) ref.hairOxidantRatio else ""
             "hair_time" -> hairProcessingMinutes = if (adding) ref.hairProcessingMinutes else ""
             "hair_care" -> hairCareNote = if (adding) ref.hairCareNote else ""
+            "lash_eyemap" -> lashEyeMap = if (adding) ref.lashEyeMap else ""
+            "lash_technique" -> lashStyleTechnique = if (adding) ref.lashStyleTechnique else ""
+            "lash_curl" -> lashCurlThickness = if (adding) ref.lashCurlThickness else ""
+            "lash_adhesive" -> lashAdhesiveNote = if (adding) ref.lashAdhesiveNote else ""
+            "spec_primary" -> specialtyPrimarySpec = if (adding) ref.specialtyPrimarySpec else ""
+            "spec_secondary" -> specialtySecondarySpec = if (adding) ref.specialtySecondarySpec else ""
+            "spec_care" -> specialtyCareNote = if (adding) ref.specialtyCareNote else ""
         }
     }
 
     fun carryAllTechnicalDetails(ref: VisitEntity) {
-        if (serviceCategory == ServiceCategory.HAIR_COLOR) {
-            val keys = buildSet {
-                if (ref.hairColorFormula.isNotBlank()) {
-                    add("hair_formula")
-                    hairColorFormula = ref.hairColorFormula
-                }
-                if (ref.hairOxidantRatio.isNotBlank()) {
-                    add("hair_oxidant")
-                    hairOxidantRatio = ref.hairOxidantRatio
-                }
-                if (ref.hairProcessingMinutes.isNotBlank()) {
-                    add("hair_time")
-                    hairProcessingMinutes = ref.hairProcessingMinutes
-                }
-                if (ref.hairCareNote.isNotBlank()) {
-                    add("hair_care")
-                    hairCareNote = ref.hairCareNote
-                }
+        val keys = when (serviceCategory) {
+            ServiceCategory.HAIR_COLOR -> buildSet {
+                if (ref.hairColorFormula.isNotBlank()) { add("hair_formula"); hairColorFormula = ref.hairColorFormula }
+                if (ref.hairOxidantRatio.isNotBlank()) { add("hair_oxidant"); hairOxidantRatio = ref.hairOxidantRatio }
+                if (ref.hairProcessingMinutes.isNotBlank()) { add("hair_time"); hairProcessingMinutes = ref.hairProcessingMinutes }
+                if (ref.hairCareNote.isNotBlank()) { add("hair_care"); hairCareNote = ref.hairCareNote }
             }
-            carriedKeys = keys
-        } else {
-            val keys = buildSet {
-                if (ref.nailShape.isNotBlank()) {
-                    add("nail_shape")
-                    nailShape = ref.nailShape
-                }
-                if (ref.nailBaseMaterial.isNotBlank()) {
-                    add("nail_base")
-                    nailBaseMaterial = ref.nailBaseMaterial
-                }
-                if (ref.nailDesignCode.isNotBlank()) {
-                    add("nail_design")
-                    nailDesignCode = ref.nailDesignCode
-                }
-                if (ref.nailFormulaNote.isNotBlank()) {
-                    add("nail_note")
-                    generalNote = ref.nailFormulaNote
-                }
+
+            ServiceCategory.LASH -> buildSet {
+                if (ref.lashEyeMap.isNotBlank()) { add("lash_eyemap"); lashEyeMap = ref.lashEyeMap }
+                if (ref.lashStyleTechnique.isNotBlank()) { add("lash_technique"); lashStyleTechnique = ref.lashStyleTechnique }
+                if (ref.lashCurlThickness.isNotBlank()) { add("lash_curl"); lashCurlThickness = ref.lashCurlThickness }
+                if (ref.lashAdhesiveNote.isNotBlank()) { add("lash_adhesive"); lashAdhesiveNote = ref.lashAdhesiveNote }
             }
-            carriedKeys = keys
+
+            ServiceCategory.BROW,
+            ServiceCategory.MAKEUP,
+            ServiceCategory.SKINCARE -> buildSet {
+                if (ref.specialtyPrimarySpec.isNotBlank()) { add("spec_primary"); specialtyPrimarySpec = ref.specialtyPrimarySpec }
+                if (ref.specialtySecondarySpec.isNotBlank()) { add("spec_secondary"); specialtySecondarySpec = ref.specialtySecondarySpec }
+                if (ref.specialtyCareNote.isNotBlank()) { add("spec_care"); specialtyCareNote = ref.specialtyCareNote }
+            }
+
+            else -> buildSet {
+                if (ref.nailShape.isNotBlank()) { add("nail_shape"); nailShape = ref.nailShape }
+                if (ref.nailBaseMaterial.isNotBlank()) { add("nail_base"); nailBaseMaterial = ref.nailBaseMaterial }
+                if (ref.nailDesignCode.isNotBlank()) { add("nail_design"); nailDesignCode = ref.nailDesignCode }
+                if (ref.nailFormulaNote.isNotBlank()) { add("nail_note"); generalNote = ref.nailFormulaNote }
+            }
         }
+        carriedKeys = keys
     }
 
     val canSubmit = !isSubmitting &&
@@ -509,31 +511,23 @@ fun FreshVisitStudioCanvas(
                     }
                 }
 
-                // Service Category Morphing Switcher (Nail Repair <-> Hair Color)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ServiceCategoryTabButton(
-                        label = "ترمیم ناخن",
-                        icon = Icons.Rounded.AutoAwesome,
-                        selected = serviceCategory == ServiceCategory.NAIL,
-                        onClick = { switchServiceCategory(ServiceCategory.NAIL) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("fresh_category_nail")
-                    )
-                    ServiceCategoryTabButton(
-                        label = "رنگ مو",
-                        icon = Icons.Rounded.Brush,
-                        selected = serviceCategory == ServiceCategory.HAIR_COLOR,
-                        onClick = { switchServiceCategory(ServiceCategory.HAIR_COLOR) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("fresh_category_hair")
-                    )
+                // Service Category Morphing Switcher — strictly filtered by enabledServices
+                if (activeServices.size > 1) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(activeServices, key = { it }) { categoryId ->
+                            val spec = ServiceCatalog.specFor(categoryId)
+                            ServiceCategoryTabButton(
+                                label = spec.shortLabel,
+                                icon = spec.icon,
+                                selected = serviceCategory == categoryId,
+                                onClick = { switchServiceCategory(categoryId) },
+                                modifier = Modifier.testTag("fresh_category_${categoryId.lowercase()}")
+                            )
+                        }
+                    }
                 }
 
                 // MOTION #2 DESTINATION: Prior Session / History Card morphed directly into Top Reference Ribbon
@@ -694,11 +688,7 @@ fun FreshVisitStudioCanvas(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = EspressoPlumInk
                                 )
-                                val suggestions = if (serviceCategory == ServiceCategory.HAIR_COLOR) {
-                                    hairServiceSuggestions
-                                } else {
-                                    nailServiceSuggestions
-                                }
+                                val suggestions = ServiceCatalog.presetsFor(serviceCategory)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(suggestions) { suggestion ->
                                         StudioFilterChip(
@@ -721,7 +711,7 @@ fun FreshVisitStudioCanvas(
                                 )
                             }
 
-                            // Specialized Technical Section (Morphs cleanly between Nail Repair & Hair Color!)
+                            // Specialized Technical Section (Morphs cleanly across all 6 professions!)
                             AnimatedContent(
                                 targetState = serviceCategory,
                                 transitionSpec = {
@@ -729,8 +719,8 @@ fun FreshVisitStudioCanvas(
                                 },
                                 label = "specialized_form_section"
                             ) { category ->
-                                if (category == ServiceCategory.HAIR_COLOR) {
-                                    HairColorTechnicalSection(
+                                when (category) {
+                                    ServiceCategory.HAIR_COLOR -> HairColorTechnicalSection(
                                         formula = hairColorFormula,
                                         onFormulaChange = { hairColorFormula = it },
                                         oxidant = hairOxidantRatio,
@@ -740,8 +730,64 @@ fun FreshVisitStudioCanvas(
                                         careNote = hairCareNote,
                                         onCareNoteChange = { hairCareNote = it }
                                     )
-                                } else {
-                                    NailRepairTechnicalSection(
+
+                                    ServiceCategory.LASH -> LashExtensionTechnicalSection(
+                                        eyeMap = lashEyeMap,
+                                        onEyeMapChange = { lashEyeMap = it },
+                                        technique = lashStyleTechnique,
+                                        onTechniqueChange = { lashStyleTechnique = it },
+                                        curlThickness = lashCurlThickness,
+                                        onCurlThicknessChange = { lashCurlThickness = it },
+                                        adhesiveNote = lashAdhesiveNote,
+                                        onAdhesiveNoteChange = { lashAdhesiveNote = it },
+                                        nextRefillJalaliLabel = nextRefillJalaliLabel,
+                                        nextRefillDateKey = nextRefillDateKey,
+                                        onRefillChange = { jalali, key ->
+                                            nextRefillJalaliLabel = jalali
+                                            nextRefillDateKey = key
+                                        }
+                                    )
+
+                                    ServiceCategory.BROW -> BrowTechnicalSection(
+                                        technique = specialtyPrimarySpec,
+                                        onTechniqueChange = { specialtyPrimarySpec = it },
+                                        colorOrMaterial = specialtySecondarySpec,
+                                        onColorOrMaterialChange = { specialtySecondarySpec = it },
+                                        shapeNote = specialtyCareNote,
+                                        onShapeNoteChange = { specialtyCareNote = it },
+                                        nextRefillJalaliLabel = nextRefillJalaliLabel,
+                                        nextRefillDateKey = nextRefillDateKey,
+                                        onRefillChange = { jalali, key ->
+                                            nextRefillJalaliLabel = jalali
+                                            nextRefillDateKey = key
+                                        }
+                                    )
+
+                                    ServiceCategory.MAKEUP -> MakeupTechnicalSection(
+                                        style = specialtyPrimarySpec,
+                                        onStyleChange = { specialtyPrimarySpec = it },
+                                        skinToneAndFoundation = specialtySecondarySpec,
+                                        onSkinToneAndFoundationChange = { specialtySecondarySpec = it },
+                                        prepAndLongevityNote = specialtyCareNote,
+                                        onPrepAndLongevityNoteChange = { specialtyCareNote = it }
+                                    )
+
+                                    ServiceCategory.SKINCARE -> SkincareTechnicalSection(
+                                        skinType = specialtyPrimarySpec,
+                                        onSkinTypeChange = { specialtyPrimarySpec = it },
+                                        protocolSteps = specialtySecondarySpec,
+                                        onProtocolStepsChange = { specialtySecondarySpec = it },
+                                        homeCareNote = specialtyCareNote,
+                                        onHomeCareNoteChange = { specialtyCareNote = it },
+                                        nextRefillJalaliLabel = nextRefillJalaliLabel,
+                                        nextRefillDateKey = nextRefillDateKey,
+                                        onRefillChange = { jalali, key ->
+                                            nextRefillJalaliLabel = jalali
+                                            nextRefillDateKey = key
+                                        }
+                                    )
+
+                                    else -> NailRepairTechnicalSection(
                                         nailShape = nailShape,
                                         onNailShapeChange = { nailShape = it },
                                         baseMaterial = nailBaseMaterial,
@@ -1033,6 +1079,15 @@ fun FreshVisitStudioCanvas(
                             hairOxidantRatio = hairOxidantRatio,
                             hairProcessingMinutes = hairProcessingMinutes,
                             hairCareNote = hairCareNote,
+                            lashEyeMap = lashEyeMap,
+                            lashStyleTechnique = lashStyleTechnique,
+                            lashCurlThickness = lashCurlThickness,
+                            lashAdhesiveNote = lashAdhesiveNote,
+                            specialtyPrimarySpec = specialtyPrimarySpec,
+                            specialtySecondarySpec = specialtySecondarySpec,
+                            specialtyCareNote = specialtyCareNote,
+                            nextRefillJalaliLabel = nextRefillJalaliLabel,
+                            nextRefillDateKey = nextRefillDateKey,
                             photoRef = privatePhotoPath,
                             totalPrice = parsedTotal,
                             paidToday = parsedPaidToday,
@@ -1108,35 +1163,34 @@ private fun PriorReferenceCanopyCard(
     onOpenReferencePhoto: () -> Unit
 ) {
     val detailChips = remember(referenceVisit, serviceCategory) {
-        if (serviceCategory == ServiceCategory.HAIR_COLOR) {
-            buildList {
-                if (referenceVisit.hairColorFormula.isNotBlank()) {
-                    add("hair_formula" to "فرمول: ${referenceVisit.hairColorFormula}")
-                }
-                if (referenceVisit.hairOxidantRatio.isNotBlank()) {
-                    add("hair_oxidant" to referenceVisit.hairOxidantRatio)
-                }
-                if (referenceVisit.hairProcessingMinutes.isNotBlank()) {
-                    add("hair_time" to "مکث: ${referenceVisit.hairProcessingMinutes}")
-                }
-                if (referenceVisit.hairCareNote.isNotBlank()) {
-                    add("hair_care" to "مراقبت: ${referenceVisit.hairCareNote}")
-                }
+        when (serviceCategory) {
+            ServiceCategory.HAIR_COLOR -> buildList {
+                if (referenceVisit.hairColorFormula.isNotBlank()) add("hair_formula" to "فرمول: ${referenceVisit.hairColorFormula}")
+                if (referenceVisit.hairOxidantRatio.isNotBlank()) add("hair_oxidant" to referenceVisit.hairOxidantRatio)
+                if (referenceVisit.hairProcessingMinutes.isNotBlank()) add("hair_time" to "مکث: ${referenceVisit.hairProcessingMinutes}")
+                if (referenceVisit.hairCareNote.isNotBlank()) add("hair_care" to "مراقبت: ${referenceVisit.hairCareNote}")
             }
-        } else {
-            buildList {
-                if (referenceVisit.nailShape.isNotBlank()) {
-                    add("nail_shape" to "فرم: ${referenceVisit.nailShape}")
-                }
-                if (referenceVisit.nailBaseMaterial.isNotBlank()) {
-                    add("nail_base" to "بیس: ${referenceVisit.nailBaseMaterial}")
-                }
-                if (referenceVisit.nailDesignCode.isNotBlank()) {
-                    add("nail_design" to "طرح: ${referenceVisit.nailDesignCode}")
-                }
-                if (referenceVisit.nailFormulaNote.isNotBlank()) {
-                    add("nail_note" to "یادداشت قبلی")
-                }
+
+            ServiceCategory.LASH -> buildList {
+                if (referenceVisit.lashEyeMap.isNotBlank()) add("lash_eyemap" to "نقشه: ${referenceVisit.lashEyeMap}")
+                if (referenceVisit.lashStyleTechnique.isNotBlank()) add("lash_technique" to "تکنیک: ${referenceVisit.lashStyleTechnique}")
+                if (referenceVisit.lashCurlThickness.isNotBlank()) add("lash_curl" to referenceVisit.lashCurlThickness)
+                if (referenceVisit.lashAdhesiveNote.isNotBlank()) add("lash_adhesive" to "چسب/نکته: ${referenceVisit.lashAdhesiveNote}")
+            }
+
+            ServiceCategory.BROW,
+            ServiceCategory.MAKEUP,
+            ServiceCategory.SKINCARE -> buildList {
+                if (referenceVisit.specialtyPrimarySpec.isNotBlank()) add("spec_primary" to referenceVisit.specialtyPrimarySpec)
+                if (referenceVisit.specialtySecondarySpec.isNotBlank()) add("spec_secondary" to referenceVisit.specialtySecondarySpec)
+                if (referenceVisit.specialtyCareNote.isNotBlank()) add("spec_care" to referenceVisit.specialtyCareNote)
+            }
+
+            else -> buildList {
+                if (referenceVisit.nailShape.isNotBlank()) add("nail_shape" to "فرم: ${referenceVisit.nailShape}")
+                if (referenceVisit.nailBaseMaterial.isNotBlank()) add("nail_base" to "بیس: ${referenceVisit.nailBaseMaterial}")
+                if (referenceVisit.nailDesignCode.isNotBlank()) add("nail_design" to "طرح: ${referenceVisit.nailDesignCode}")
+                if (referenceVisit.nailFormulaNote.isNotBlank()) add("nail_note" to "یادداشت قبلی")
             }
         }
     }
@@ -1441,7 +1495,7 @@ private fun ServiceCategoryTabButton(
         )
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {

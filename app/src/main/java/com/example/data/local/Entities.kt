@@ -9,10 +9,19 @@ import java.util.UUID
 object ServiceCategory {
     const val NAIL = "NAIL"
     const val HAIR_COLOR = "HAIR_COLOR"
+    const val LASH = "LASH"
+    const val BROW = "BROW"
+    const val MAKEUP = "MAKEUP"
+    const val SKINCARE = "SKINCARE"
 
     fun label(category: String): String = when (category) {
+        NAIL -> "ترمیم ناخن"
         HAIR_COLOR -> "رنگ مو"
-        else -> "ترمیم ناخن"
+        LASH -> "مژه و اکستنشن"
+        BROW -> "ابرو و لیفت"
+        MAKEUP -> "میکاپ و گریم"
+        SKINCARE -> "پوست و فیشال"
+        else -> "خدمات زیبایی"
     }
 }
 
@@ -132,6 +141,15 @@ data class VisitEntity(
     val hairOxidantRatio: String = "",
     val hairProcessingMinutes: String = "",
     val hairCareNote: String = "",
+    val lashEyeMap: String = "",
+    val lashStyleTechnique: String = "",
+    val lashCurlThickness: String = "",
+    val lashAdhesiveNote: String = "",
+    val specialtyPrimarySpec: String = "",
+    val specialtySecondarySpec: String = "",
+    val specialtyCareNote: String = "",
+    val nextRefillJalaliLabel: String = "",
+    val nextRefillDateKey: String = "",
     val photoRef: String? = null,
     val totalPrice: Long,
     val depositApplied: Long = 0L,

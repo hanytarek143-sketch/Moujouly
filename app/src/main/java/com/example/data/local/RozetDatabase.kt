@@ -16,7 +16,7 @@ import com.example.util.StudioPhotoCatalog
         VisitEntity::class,
         PaymentEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class RozetDatabase : RoomDatabase() {
@@ -106,6 +106,25 @@ abstract class RozetDatabase : RoomDatabase() {
         }
 
         /**
+         * Preserves 100% of existing v1/v2/v3 records while adding Lash Extension
+         * (eye map, curl/thickness, technique, adhesive, refill due date) and
+         * general beauty specialty fields (Brow, Makeup, Skincare) to visits.
+         */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE visits ADD COLUMN lashEyeMap TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE visits ADD COLUMN lashStyleTechnique TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE visits ADD COLUMN lashCurlThickness TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE visits ADD COLUMN lashAdhesiveNote TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE visits ADD COLUMN specialtyPrimarySpec TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE visits ADD COLUMN specialtySecondarySpec TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE visits ADD COLUMN specialtyCareNote TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE visits ADD COLUMN nextRefillJalaliLabel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE visits ADD COLUMN nextRefillDateKey TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /**
          * Persistent real studio ledger database.
          * NEVER seeded with demo data; preserves all prior versions via explicit migrations.
          */
@@ -116,7 +135,7 @@ abstract class RozetDatabase : RoomDatabase() {
                     RozetDatabase::class.java,
                     "rozet_studio.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { realInstance = it }
             }

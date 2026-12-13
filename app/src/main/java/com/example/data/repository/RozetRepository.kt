@@ -79,6 +79,15 @@ data class FreshVisitSubmission(
     val hairOxidantRatio: String = "",
     val hairProcessingMinutes: String = "",
     val hairCareNote: String = "",
+    val lashEyeMap: String = "",
+    val lashStyleTechnique: String = "",
+    val lashCurlThickness: String = "",
+    val lashAdhesiveNote: String = "",
+    val specialtyPrimarySpec: String = "",
+    val specialtySecondarySpec: String = "",
+    val specialtyCareNote: String = "",
+    val nextRefillJalaliLabel: String = "",
+    val nextRefillDateKey: String = "",
     val photoRef: String? = null,
     val totalPrice: Long,
     val paidToday: Long,
@@ -211,15 +220,30 @@ class RozetRepository(private val dao: RozetDao) {
         val sanitizedPaidToday = submission.paidToday.coerceAtLeast(0L)
 
         val compiledSummaryNote = submission.generalNote.trim().ifBlank {
-            if (submission.serviceCategory == ServiceCategory.HAIR_COLOR) {
-                listOf(
+            when (submission.serviceCategory) {
+                ServiceCategory.HAIR_COLOR -> listOf(
                     submission.hairColorFormula,
                     submission.hairOxidantRatio,
                     submission.hairProcessingMinutes,
                     submission.hairCareNote
                 ).filter { it.isNotBlank() }.joinToString(" • ")
-            } else {
-                listOf(
+
+                ServiceCategory.LASH -> listOf(
+                    submission.lashEyeMap,
+                    submission.lashStyleTechnique,
+                    submission.lashCurlThickness,
+                    submission.lashAdhesiveNote
+                ).filter { it.isNotBlank() }.joinToString(" • ")
+
+                ServiceCategory.BROW,
+                ServiceCategory.MAKEUP,
+                ServiceCategory.SKINCARE -> listOf(
+                    submission.specialtyPrimarySpec,
+                    submission.specialtySecondarySpec,
+                    submission.specialtyCareNote
+                ).filter { it.isNotBlank() }.joinToString(" • ")
+
+                else -> listOf(
                     submission.nailShape,
                     submission.nailBaseMaterial,
                     submission.nailDesignCode
@@ -243,6 +267,15 @@ class RozetRepository(private val dao: RozetDao) {
                 hairOxidantRatio = submission.hairOxidantRatio.trim(),
                 hairProcessingMinutes = submission.hairProcessingMinutes.trim(),
                 hairCareNote = submission.hairCareNote.trim(),
+                lashEyeMap = submission.lashEyeMap.trim(),
+                lashStyleTechnique = submission.lashStyleTechnique.trim(),
+                lashCurlThickness = submission.lashCurlThickness.trim(),
+                lashAdhesiveNote = submission.lashAdhesiveNote.trim(),
+                specialtyPrimarySpec = submission.specialtyPrimarySpec.trim(),
+                specialtySecondarySpec = submission.specialtySecondarySpec.trim(),
+                specialtyCareNote = submission.specialtyCareNote.trim(),
+                nextRefillJalaliLabel = submission.nextRefillJalaliLabel.trim(),
+                nextRefillDateKey = submission.nextRefillDateKey.trim(),
                 photoRef = submission.photoRef,
                 totalPrice = sanitizedTotal,
                 paidAmount = sanitizedPaidToday,

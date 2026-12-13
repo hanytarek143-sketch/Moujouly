@@ -51,7 +51,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ClientEntity
 import com.example.data.local.PaymentMethod
+import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
+import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
@@ -66,20 +68,6 @@ import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
-private val nailAppointmentPresets = listOf(
-    "ترمیم لمینت + فرنچ مرواریدی",
-    "ترمیم پلی‌ژل + بیبی‌بومر",
-    "ژلیش دست + کروم",
-    "مانیکور روسی و لمینت طبیعی"
-)
-
-private val hairAppointmentPresets = listOf(
-    "ریشه‌گیری و رنگساژ کاراملی",
-    "رنگ و لایت + اولاپلکس",
-    "رنگساژ دودی نسکافه‌ای",
-    "ترمیم ریشه و احیای سرد"
-)
-
 private val nailShapePresets = listOf("بادامی متوسط", "بیضی کلاسیک", "مربعی نرم", "بادامی باریک", "کوتاه طبیعی")
 private val timeSlotPresets = listOf("09:30", "11:00", "12:30", "14:00", "15:30", "17:00", "18:30")
 
@@ -87,6 +75,7 @@ private val timeSlotPresets = listOf("09:30", "11:00", "12:30", "14:00", "15:30"
 @Composable
 fun NewAppointmentBottomSheet(
     clients: List<ClientEntity>,
+    enabledServices: List<String>,
     preselectedClientId: Long?,
     isSaving: Boolean = false,
     onDismiss: () -> Unit,
@@ -102,6 +91,7 @@ fun NewAppointmentBottomSheet(
         note: String
     ) -> Unit
 ) {
+    val activeServices = enabledServices.ifEmpty { listOf(ServiceCategory.NAIL) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedClientId by rememberSaveable(preselectedClientId) {
         mutableStateOf(preselectedClientId ?: clients.firstOrNull()?.id)
@@ -113,10 +103,19 @@ fun NewAppointmentBottomSheet(
                 ?: clients.firstOrNull()?.id
         }
     }
-    var serviceCategory by rememberSaveable(preselectedClientId) { mutableStateOf(ServiceCategory.NAIL) }
+    var serviceCategory by rememberSaveable(preselectedClientId) { mutableStateOf(activeServices.first()) }
     var dayOffset by rememberSaveable(preselectedClientId) { mutableIntStateOf(0) }
     var timeSlot by rememberSaveable(preselectedClientId) { mutableStateOf("17:00") }
-    var serviceTitle by rememberSaveable(preselectedClientId) { mutableStateOf("ترمیم لمینت + فرنچ مرواریدی") }
+    var serviceTitle by rememberSaveable(preselectedClientId) {
+        mutableStateOf(ServiceCatalog.presetsFor(activeServices.first()).first())
+    }
+    LaunchedEffect(activeServices) {
+        if (serviceCategory !in activeServices) {
+            val nextCategory = activeServices.first()
+            serviceCategory = nextCategory
+            serviceTitle = ServiceCatalog.presetsFor(nextCategory).first()
+        }
+    }
     var estimatedPriceInput by rememberSaveable(preselectedClientId) { mutableStateOf("") }
     var depositInput by rememberSaveable(preselectedClientId) { mutableStateOf("") }
     var depositMethod by rememberSaveable(preselectedClientId) { mutableStateOf(PaymentMethod.CARD_TRANSFER) }
@@ -182,26 +181,30 @@ fun NewAppointmentBottomSheet(
                 }
             }
 
-            SheetSectionTitle("بخش خدمت")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioFilterChip(
-                    label = "ترمیم ناخن",
-                    selected = serviceCategory == ServiceCategory.NAIL,
-                    onClick = {
-                        serviceCategory = ServiceCategory.NAIL
-                        serviceTitle = nailAppointmentPresets.first()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                StudioFilterChip(
-                    label = "رنگ مو",
-                    selected = serviceCategory == ServiceCategory.HAIR_COLOR,
-                    onClick = {
-                        serviceCategory = ServiceCategory.HAIR_COLOR
-                        serviceTitle = hairAppointmentPresets.first()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
+            if (activeServices.size > 1) {
+                SheetSectionTitle("بخش خدمت")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(activeServices, key = { it }) { categoryId ->
+                        val spec = ServiceCatalog.specFor(categoryId)
+                        StudioFilterChip(
+                            label = spec.title,
+                            selected = serviceCategory == categoryId,
+                            onClick = {
+                                serviceCategory = categoryId
+                                serviceTitle = spec.presets.first()
+                            },
+                            modifier = Modifier.testTag("appointment_service_${categoryId.lowercase()}")
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SheetSectionTitle("بخش خدمت")
+                    ServiceCategoryPill(category = serviceCategory)
+                }
             }
 
             SheetSectionTitle("روز و ساعت نوبت")
@@ -231,11 +234,7 @@ fun NewAppointmentBottomSheet(
             }
 
             SheetSectionTitle("عنوان خدمت")
-            val presets = if (serviceCategory == ServiceCategory.HAIR_COLOR) {
-                hairAppointmentPresets
-            } else {
-                nailAppointmentPresets
-            }
+            val presets = ServiceCatalog.presetsFor(serviceCategory)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(presets) { title ->
                     StudioFilterChip(
@@ -360,6 +359,7 @@ fun NewAppointmentBottomSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewClientBottomSheet(
+    enabledServices: List<String>,
     isSaving: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (
@@ -373,11 +373,16 @@ fun NewClientBottomSheet(
         isVip: Boolean
     ) -> Unit
 ) {
+    val activeServices = enabledServices.ifEmpty { listOf(ServiceCategory.NAIL) }
+    val showNailFields = ServiceCategory.NAIL in activeServices
+    val showHairFields = ServiceCategory.HAIR_COLOR in activeServices
+    val primarySpec = ServiceCatalog.specFor(activeServices.first())
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var fullName by rememberSaveable { mutableStateOf("") }
     var phone by rememberSaveable { mutableStateOf("") }
     var preferredStyle by rememberSaveable { mutableStateOf("") }
-    var nailShape by rememberSaveable { mutableStateOf("بادامی متوسط") }
+    var nailShape by rememberSaveable { mutableStateOf(if (showNailFields) "بادامی متوسط" else "") }
     var formulaNotes by rememberSaveable { mutableStateOf("") }
     var hairFormulaNotes by rememberSaveable { mutableStateOf("") }
     var allergyNote by rememberSaveable { mutableStateOf("") }
@@ -439,14 +444,16 @@ fun NewClientBottomSheet(
                     .testTag("new_client_phone_input")
             )
 
-            SheetSectionTitle("فرم ناخن دلخواه (اختیاری)")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(nailShapePresets) { shape ->
-                    StudioFilterChip(
-                        label = shape,
-                        selected = nailShape == shape,
-                        onClick = { nailShape = shape }
-                    )
+            if (showNailFields) {
+                SheetSectionTitle("فرم ناخن دلخواه (اختیاری)")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(nailShapePresets) { shape ->
+                        StudioFilterChip(
+                            label = shape,
+                            selected = nailShape == shape,
+                            onClick = { nailShape = shape }
+                        )
+                    }
                 }
             }
 
@@ -454,7 +461,7 @@ fun NewClientBottomSheet(
                 value = preferredStyle,
                 onValueChange = { preferredStyle = it },
                 label = { Text("سبک و سلیقه کلی") },
-                placeholder = { Text("مثلاً: فرنچ نود یا رنگساژ گرم") },
+                placeholder = { Text(primarySpec.clientStylePlaceholder) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 colors = rozetTextFieldColors(),
@@ -464,22 +471,32 @@ fun NewClientBottomSheet(
             OutlinedTextField(
                 value = formulaNotes,
                 onValueChange = { formulaNotes = it },
-                label = { Text("یادداشت تخصصی ناخن (اختیاری)") },
+                label = {
+                    Text(
+                        if (showNailFields) {
+                            "یادداشت تخصصی ناخن (اختیاری)"
+                        } else {
+                            primarySpec.clientNoteLabel
+                        }
+                    )
+                },
                 minLines = 2,
                 shape = RoundedCornerShape(16.dp),
                 colors = rozetTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            OutlinedTextField(
-                value = hairFormulaNotes,
-                onValueChange = { hairFormulaNotes = it },
-                label = { Text("یادداشت تخصصی رنگ مو (اختیاری)") },
-                minLines = 2,
-                shape = RoundedCornerShape(16.dp),
-                colors = rozetTextFieldColors(),
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (showHairFields) {
+                OutlinedTextField(
+                    value = hairFormulaNotes,
+                    onValueChange = { hairFormulaNotes = it },
+                    label = { Text("یادداشت تخصصی رنگ مو (اختیاری)") },
+                    minLines = 2,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = rozetTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             OutlinedTextField(
                 value = allergyNote,

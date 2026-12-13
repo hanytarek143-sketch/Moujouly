@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.PaymentMethod
 import com.example.data.local.RozetDatabase
+import com.example.data.preferences.SharedPreferencesProfessionStore
 import com.example.data.repository.RozetRepository
 import com.example.ui.AppStage
 import com.example.ui.RozetViewModel
@@ -52,6 +53,8 @@ import com.example.ui.screens.ClientProfileScreen
 import com.example.ui.screens.ClientsDirectoryScreen
 import com.example.ui.screens.FinanceLedgerScreen
 import com.example.ui.screens.FreshVisitStudioCanvas
+import com.example.ui.screens.MyServicesBottomSheet
+import com.example.ui.screens.ProfessionOnboardingScreen
 import com.example.ui.screens.TodayScheduleScreen
 import com.example.ui.sheets.NewAppointmentBottomSheet
 import com.example.ui.sheets.NewClientBottomSheet
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
         val realDatabase = RozetDatabase.getRealInstance(applicationContext)
         val realRepository = RozetRepository(realDatabase.rozetDao())
+        val professionStore = SharedPreferencesProfessionStore(applicationContext)
 
         setContent {
             RozetTheme {
@@ -84,7 +88,8 @@ class MainActivity : ComponentActivity() {
                         realRepository = realRepository,
                         createIsolatedDemoDb = {
                             RozetDatabase.createIsolatedDemoInstance(applicationContext)
-                        }
+                        },
+                        professionStore = professionStore
                     )
                 )
                 RozetStudioApp(viewModel = viewModel)
@@ -97,6 +102,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RozetStudioApp(viewModel: RozetViewModel) {
     val reduceMotion = rememberReducedMotionEnabled()
+
+    val hasCompletedProfessionSetup by viewModel.hasCompletedProfessionSetup.collectAsStateWithLifecycle()
+    val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
+    val isMyServicesSheetOpen by viewModel.isMyServicesSheetOpen.collectAsStateWithLifecycle()
 
     val isDemoMode by viewModel.isDemoMode.collectAsStateWithLifecycle()
     val appStage by viewModel.appStage.collectAsStateWithLifecycle()
@@ -135,6 +144,19 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         viewModel.clearSnackbar()
     }
 
+    if (!hasCompletedProfessionSetup) {
+        val existingCategories = remember(allVisits, allAppointments) {
+            (allVisits.map { it.serviceCategory } + allAppointments.map { it.serviceCategory }).distinct()
+        }
+        ProfessionOnboardingScreen(
+            initialSelection = existingCategories,
+            onConfirmSelection = { selected ->
+                viewModel.saveSelectedServices(selected, fromOnboarding = true)
+            }
+        )
+        return
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // Signature Spatial Continuity Stage:
         // 1. MainTabs <-> ClientProfile (tapped card expands directly into Profile Header)
@@ -164,6 +186,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                                 appointments = appointments,
                                 payments = paymentsWithClients,
                                 totalClientCount = allClients.size,
+                                enabledServices = enabledServices,
                                 isDemoMode = isDemoMode,
                                 reduceMotion = reduceMotion,
                                 sharedTransitionScope = sharedScope,
@@ -182,6 +205,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                                 onStartAppointment = viewModel::markAppointmentInProgress,
                                 onAddAppointment = { viewModel.openNewAppointmentSheet() },
                                 onAddClient = { viewModel.openNewClientSheet() },
+                                onOpenMyServices = viewModel::openMyServicesSheet,
                                 onEnterDemoMode = viewModel::enterDemoMode,
                                 onExitDemoMode = viewModel::exitDemoMode
                             )
@@ -225,6 +249,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                         if (detail != null && detail.client.id == stage.clientId) {
                             ClientProfileScreen(
                                 detail = detail,
+                                enabledServices = enabledServices,
                                 sourceCardKey = stage.sourceCardKey,
                                 reduceMotion = reduceMotion,
                                 sharedTransitionScope = sharedScope,
@@ -260,6 +285,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                     is AppStage.FreshVisit -> {
                         FreshVisitStudioCanvas(
                             workspace = stage.workspace,
+                            enabledServices = enabledServices,
                             clients = allClients,
                             allVisits = allVisits,
                             allAppointments = allAppointments,
@@ -336,6 +362,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         StudioSheet.None -> Unit
         is StudioSheet.NewAppointment -> NewAppointmentBottomSheet(
             clients = allClients,
+            enabledServices = enabledServices,
             preselectedClientId = sheet.preselectedClientId,
             isSaving = isSavingAppointment,
             onDismiss = viewModel::dismissSheet,
@@ -343,9 +370,18 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         )
 
         StudioSheet.NewClient -> NewClientBottomSheet(
+            enabledServices = enabledServices,
             isSaving = isSavingClient,
             onDismiss = viewModel::dismissSheet,
             onSave = viewModel::saveNewClient
+        )
+    }
+
+    if (isMyServicesSheetOpen) {
+        MyServicesBottomSheet(
+            currentServices = enabledServices,
+            onDismiss = viewModel::dismissMyServicesSheet,
+            onSave = { updated -> viewModel.saveSelectedServices(updated, fromOnboarding = false) }
         )
     }
 

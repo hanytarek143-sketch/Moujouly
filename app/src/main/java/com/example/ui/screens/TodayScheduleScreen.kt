@@ -65,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.AppointmentStatus
+import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
 import com.example.data.repository.AppointmentWithClient
 import com.example.data.repository.PaymentWithClient
@@ -106,6 +107,7 @@ fun TodayScheduleScreen(
     appointments: List<AppointmentWithClient>,
     payments: List<PaymentWithClient>,
     totalClientCount: Int,
+    enabledServices: List<String>,
     isDemoMode: Boolean,
     reduceMotion: Boolean,
     sharedTransitionScope: SharedTransitionScope,
@@ -117,6 +119,7 @@ fun TodayScheduleScreen(
     onStartAppointment: (Long) -> Unit,
     onAddAppointment: () -> Unit,
     onAddClient: () -> Unit,
+    onOpenMyServices: () -> Unit,
     onEnterDemoMode: () -> Unit,
     onExitDemoMode: () -> Unit,
     modifier: Modifier = Modifier
@@ -203,8 +206,10 @@ fun TodayScheduleScreen(
             item(key = "header") {
                 StudioScheduleHeader(
                     selectedDayOffset = selectedDayOffset,
+                    enabledServices = enabledServices,
                     isDemoMode = isDemoMode,
                     onSelectDayOffset = onSelectDayOffset,
+                    onOpenMyServices = onOpenMyServices,
                     onEnterDemoMode = onEnterDemoMode
                 )
             }
@@ -322,79 +327,62 @@ fun TodayScheduleScreen(
 @Composable
 private fun StudioScheduleHeader(
     selectedDayOffset: Int,
+    enabledServices: List<String>,
     isDemoMode: Boolean,
     onSelectDayOffset: (Int) -> Unit,
+    onOpenMyServices: () -> Unit,
     onEnterDemoMode: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = RosePetalContainer,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Spa,
-                            contentDescription = null,
-                            tint = VelvetMulberry,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = "موژولی • ناخن و رنگ مو",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = VelvetMulberry,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text(
-                text = PersianFormatters.jalaliDateLabel(
-                    daysOffset = selectedDayOffset,
-                    includeWeekday = true,
-                    includeYear = false
-                ),
-                style = MaterialTheme.typography.headlineMedium,
-                color = EspressoPlumInk
-            )
-        }
-
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (!isDemoMode) {
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onEnterDemoMode)
-                        .testTag("header_demo_mode_button"),
-                    shape = RoundedCornerShape(50),
-                    color = ChampagneGoldContainer,
-                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.4f))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = RosePetalContainer,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Spa,
+                                contentDescription = null,
+                                tint = VelvetMulberry,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = "دمو",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = OnChampagneGold,
+                        text = ServiceCatalog.headerSummary(enabledServices),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = VelvetMulberry,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("today_header_services_summary")
                     )
                 }
+                Text(
+                    text = PersianFormatters.jalaliDateLabel(
+                        daysOffset = selectedDayOffset,
+                        includeWeekday = true,
+                        includeYear = false
+                    ),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = EspressoPlumInk
+                )
             }
 
             Surface(
@@ -414,6 +402,61 @@ private fun StudioScheduleHeader(
                         selected = selectedDayOffset == 1,
                         onClick = { onSelectDayOffset(1) },
                         modifier = Modifier.testTag("day_toggle_tomorrow")
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenMyServices)
+                    .testTag("header_my_services_button"),
+                shape = RoundedCornerShape(50),
+                color = RosePetalContainer.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, VelvetMulberry.copy(alpha = 0.22f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = VelvetMulberry,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "خدمات من",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = VelvetMulberry,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            if (!isDemoMode) {
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onEnterDemoMode)
+                        .testTag("header_demo_mode_button"),
+                    shape = RoundedCornerShape(50),
+                    color = ChampagneGoldContainer,
+                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "حالت دمو",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = OnChampagneGold,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -1148,7 +1191,7 @@ private fun RealStudioWelcomeCard(
             }
 
             Text(
-                text = "اولین مشتری خود را ثبت کنید تا پروندهٔ مشترک ناخن و رنگ مو، نوبت‌ها و حساب‌ها روی گوشی شما ذخیره شوند؛ یا اگر می‌خواهید ابتدا تجربهٔ کار را امتحان کنید، وارد حالت دموی جداگانه شوید.",
+                text = "اولین مشتری خود را ثبت کنید تا پروندهٔ مشترک، نوبت‌ها و حساب‌ها روی گوشی شما ذخیره شوند؛ یا اگر می‌خواهید ابتدا تجربهٔ کار را امتحان کنید، وارد حالت دموی جداگانه شوید.",
                 style = MaterialTheme.typography.bodySmall,
                 color = RosePetalContainer.copy(alpha = 0.90f)
             )

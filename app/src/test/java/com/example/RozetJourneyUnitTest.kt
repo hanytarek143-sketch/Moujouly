@@ -7,13 +7,16 @@ import com.example.data.local.PaymentEntity
 import com.example.data.local.PaymentMethod
 import com.example.data.local.PaymentStatus
 import com.example.data.local.RozetDao
+import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
+import com.example.data.preferences.InMemoryProfessionStore
 import com.example.data.repository.FreshVisitSubmission
 import com.example.data.repository.RozetRepository
 import com.example.ui.AppStage
 import com.example.ui.RozetViewModel
 import com.example.ui.StudioSheet
+import com.example.ui.components.extractTechnicalChipsForVisit
 import com.example.util.PersianFormatters
 import com.example.util.PrivatePhotoStorage
 import kotlinx.coroutines.Dispatchers
@@ -645,6 +648,285 @@ class RozetJourneyUnitTest {
         } finally {
             Dispatchers.resetMain()
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun phase2_firstLaunchOnboarding_lashOnly_persistsAndExcludesNailAndHairFromCreation() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val dao = InMemoryRozetDao()
+            val repo = RozetRepository(dao)
+            val store = InMemoryProfessionStore(
+                initialCompleted = false,
+                initialServices = emptyList()
+            )
+            val vm = RozetViewModel(
+                realRepository = repo,
+                professionStore = store,
+                createIsolatedDemoDb = { error("Not needed in this test") }
+            )
+
+            // First launch shows onboarding until saved
+            assertFalse(vm.hasCompletedProfessionSetup.value)
+
+            // Specialist selects ONLY Lash Extensions
+            vm.saveSelectedServices(listOf(ServiceCategory.LASH), fromOnboarding = true)
+            assertTrue(vm.hasCompletedProfessionSetup.value)
+            assertEquals(listOf(ServiceCategory.LASH), vm.enabledServices.value)
+            assertEquals(listOf(ServiceCategory.LASH), store.loadConfig().enabledServices)
+            assertTrue(store.loadConfig().hasCompletedSetup)
+
+            // Attempting to save an empty list must be rejected and preserve LASH
+            vm.saveSelectedServices(emptyList(), fromOnboarding = false)
+            assertEquals(listOf(ServiceCategory.LASH), vm.enabledServices.value)
+
+            // Add a client and open Fresh Visit workspace (even if NAIL is passed, it must clamp strictly to LASH)
+            val clientId = repo.addClient(
+                fullName = "درسا محمدی",
+                phone = "۰۹۱۲۸۸۸۷۷۶۶",
+                preferredStyle = "مگاوالیوم گربه‌ای",
+                nailShape = "",
+                formulaNotes = "",
+                hairFormulaNotes = "",
+                allergyNote = "چسب بدون بخار",
+                isVip = true
+            )
+            vm.openFreshVisitWorkspace(clientId = clientId, serviceCategory = ServiceCategory.NAIL)
+            val stage = vm.appStage.value as AppStage.FreshVisit
+            assertEquals(ServiceCategory.LASH, stage.workspace.initialServiceCategory)
+
+            // Header summary & presets for LASH must contain zero Nail or Hair Color terms
+            val summary = ServiceCatalog.headerSummary(vm.enabledServices.value)
+            assertTrue(summary.contains("مژه"))
+            assertFalse(summary.contains("ناخن"))
+            assertFalse(summary.contains("رنگ مو"))
+            val lashPresets = ServiceCatalog.presetsFor(ServiceCategory.LASH)
+            assertTrue(lashPresets.isNotEmpty())
+            assertTrue(lashPresets.none { it.contains("ناخن") || it.contains("رنگ مو") || it.contains("مانیکور") })
+            advanceUntilIdle()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun phase2_lashExtensionAndOtherSpecialties_persistFullSpecsAndExtractChipsCleanly() = runBlocking {
+        val dao = InMemoryRozetDao()
+        val repo = RozetRepository(dao)
+
+        val clientId = repo.addClient(
+            fullName = "هستی فرهادی",
+            phone = "۰۹۱۲۲۲۲۳۳۴۴",
+            preferredStyle = "اکستنشن اسپایکی گربه‌ای",
+            nailShape = "",
+            formulaNotes = "",
+            hairFormulaNotes = "",
+            allergyNote = "چشم حساس",
+            isVip = false
+        )
+
+        val refillDateKey = PersianFormatters.offsetDateKey(21)
+        val refillJalali = PersianFormatters.jalaliDateWithYear(21)
+
+        val lashVisitId = repo.recordVisitAndPayment(
+            FreshVisitSubmission(
+                submissionKey = "lash-visit-1",
+                clientId = clientId,
+                appointmentId = null,
+                serviceCategory = ServiceCategory.LASH,
+                serviceTitle = "اکستنشن اسپایکی",
+                lashEyeMap = "گربه‌ای (۸-۱۰-۱۲-۱۳-۱۱)",
+                lashStyleTechnique = "اسپایکی",
+                lashCurlThickness = "فر CC • ضخامت ۰.۰۷",
+                lashAdhesiveNote = "چسب کم‌بخار مگا، بدون قرمزی",
+                nextRefillJalaliLabel = refillJalali,
+                nextRefillDateKey = refillDateKey,
+                photoRef = null,
+                totalPrice = 850_000L,
+                paidToday = 850_000L,
+                paymentMethod = PaymentMethod.CARD_POS
+            )
+        )
+
+        val browVisitId = repo.recordVisitAndPayment(
+            FreshVisitSubmission(
+                submissionKey = "brow-visit-1",
+                clientId = clientId,
+                appointmentId = null,
+                serviceCategory = ServiceCategory.BROW,
+                serviceTitle = "لیفت و لمینت ابرو",
+                specialtyPrimarySpec = "لیفت ابرو طبیعی • ۱۰ دقیقه",
+                specialtySecondarySpec = "تینت قهوه‌ای متوسط",
+                specialtyCareNote = "۲۴ ساعت خیس نشود",
+                totalPrice = 420_000L,
+                paidToday = 420_000L,
+                paymentMethod = PaymentMethod.CARD_TRANSFER
+            )
+        )
+
+        val skincareVisitId = repo.recordVisitAndPayment(
+            FreshVisitSubmission(
+                submissionKey = "skincare-visit-1",
+                clientId = clientId,
+                appointmentId = null,
+                serviceCategory = ServiceCategory.SKINCARE,
+                serviceTitle = "فیشیال آبرسانی عمیق",
+                specialtyPrimarySpec = "پوست مختلط و دهیدراته",
+                specialtySecondarySpec = "سرم هیالورونیک + LED آبی",
+                specialtyCareNote = "ضدآفتاب بی‌رنگ و شستشو با فوم ملایم",
+                nextRefillJalaliLabel = refillJalali,
+                nextRefillDateKey = refillDateKey,
+                totalPrice = 980_000L,
+                paidToday = 500_000L,
+                paymentMethod = PaymentMethod.CARD_POS
+            )
+        )
+
+        val detail = repo.observeClientDetail(clientId).first()!!
+        assertEquals(3, detail.visits.size)
+
+        // Lash reference lookup & persisted technical fields
+        val latestLash = detail.latestCompletedVisitFor(ServiceCategory.LASH)
+        assertNotNull(latestLash)
+        assertEquals(lashVisitId, latestLash!!.id)
+        assertEquals("گربه‌ای (۸-۱۰-۱۲-۱۳-۱۱)", latestLash.lashEyeMap)
+        assertEquals("اسپایکی", latestLash.lashStyleTechnique)
+        assertEquals("فر CC • ضخامت ۰.۰۷", latestLash.lashCurlThickness)
+        assertEquals("چسب کم‌بخار مگا، بدون قرمزی", latestLash.lashAdhesiveNote)
+        assertEquals(refillJalali, latestLash.nextRefillJalaliLabel)
+        assertEquals(refillDateKey, latestLash.nextRefillDateKey)
+
+        val lashChips = extractTechnicalChipsForVisit(latestLash)
+        assertTrue(lashChips.any { it.contains("گربه‌ای") })
+        assertTrue(lashChips.any { it.contains("اسپایکی") })
+        assertTrue(lashChips.any { it.contains("فر CC") })
+        assertTrue(lashChips.any { it.contains("موعد ترمیم") })
+
+        // Brow & Skincare chips extracted cleanly without mixing categories
+        val browVisit = detail.visits.first { it.id == browVisitId }
+        val browChips = extractTechnicalChipsForVisit(browVisit)
+        assertTrue(browChips.any { it.contains("لیفت ابرو") })
+        assertTrue(browChips.any { it.contains("تینت") })
+
+        val skinVisit = detail.visits.first { it.id == skincareVisitId }
+        val skinChips = extractTechnicalChipsForVisit(skinVisit)
+        assertTrue(skinChips.any { it.contains("دهیدراته") })
+        assertTrue(skinChips.any { it.contains("هیالورونیک") })
+        assertTrue(skinChips.any { it.contains("موعد ترمیم") })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun phase2_removingSpecialty_changesCreationOptionsOnly_andPreservesHistoricalVisitsAndLedger() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val dao = InMemoryRozetDao()
+            val repo = RozetRepository(dao)
+            val store = InMemoryProfessionStore(
+                initialCompleted = true,
+                initialServices = listOf(ServiceCategory.NAIL, ServiceCategory.LASH)
+            )
+            val vm = RozetViewModel(
+                realRepository = repo,
+                professionStore = store,
+                createIsolatedDemoDb = { error("Not needed in this test") }
+            )
+
+            val clientId = repo.addClient(
+                fullName = "شقایق امینی",
+                phone = "۰۹۱۳۶۶۶۷۷۸۸",
+                preferredStyle = "ترمیم ناخن و اکستنشن مژه",
+                nailShape = "بادامی",
+                formulaNotes = "رابر بیس شیری",
+                hairFormulaNotes = "",
+                allergyNote = "",
+                isVip = true
+            )
+
+            val nailVisitId = repo.recordVisitAndPayment(
+                FreshVisitSubmission(
+                    submissionKey = "keep-history-nail-1",
+                    clientId = clientId,
+                    appointmentId = null,
+                    serviceCategory = ServiceCategory.NAIL,
+                    serviceTitle = "ترمیم لمینت",
+                    nailShape = "بادامی",
+                    nailBaseMaterial = "رابر بیس شیری",
+                    totalPrice = 650_000L,
+                    paidToday = 650_000L,
+                    paymentMethod = PaymentMethod.CARD_POS
+                )
+            )
+
+            val lashVisitId = repo.recordVisitAndPayment(
+                FreshVisitSubmission(
+                    submissionKey = "keep-history-lash-1",
+                    clientId = clientId,
+                    appointmentId = null,
+                    serviceCategory = ServiceCategory.LASH,
+                    serviceTitle = "اکستنشن والیوم",
+                    lashEyeMap = "عروسکی (۹-۱۱-۱۳-۱۲-۹)",
+                    lashStyleTechnique = "والیوم ۳D",
+                    totalPrice = 850_000L,
+                    paidToday = 850_000L,
+                    paymentMethod = PaymentMethod.CARD_TRANSFER
+                )
+            )
+
+            // Specialist removes NAIL from «خدمات من», keeping ONLY LASH
+            vm.openMyServicesSheet()
+            assertTrue(vm.isMyServicesSheetOpen.value)
+            vm.saveSelectedServices(listOf(ServiceCategory.LASH), fromOnboarding = false)
+            assertFalse(vm.isMyServicesSheetOpen.value)
+            assertEquals(listOf(ServiceCategory.LASH), vm.enabledServices.value)
+
+            // New creation workspace must now strictly default to LASH (never NAIL)
+            vm.openFreshVisitWorkspace(clientId = clientId)
+            val workspaceStage = vm.appStage.value as AppStage.FreshVisit
+            assertEquals(ServiceCategory.LASH, workspaceStage.workspace.initialServiceCategory)
+
+            // Historical NAIL visit + LASH visit + full financial ledger remain 100% preserved!
+            val detail = repo.observeClientDetail(clientId).first()!!
+            assertEquals(2, detail.visits.size)
+            assertTrue(detail.visits.any { it.id == nailVisitId && it.nailBaseMaterial == "رابر بیس شیری" })
+            assertTrue(detail.visits.any { it.id == lashVisitId && it.lashStyleTechnique == "والیوم ۳D" })
+            assertEquals(1_500_000L, detail.totalSpent)
+            assertEquals(0L, detail.unpaidBalance)
+            advanceUntilIdle()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun phase2_serviceCatalog_normalizesOrderAndSummarizesAllSpecialties() {
+        val normalized = ServiceCatalog.normalizeEnabled(
+            listOf(ServiceCategory.SKINCARE, "UNKNOWN_ID", ServiceCategory.LASH, ServiceCategory.LASH)
+        )
+        // Canonical catalog order: LASH comes before SKINCARE, duplicates & unknown IDs stripped
+        assertEquals(listOf(ServiceCategory.LASH, ServiceCategory.SKINCARE), normalized)
+
+        // Empty list normalizes cleanly to empty list (caller guards against saving empty)
+        assertTrue(ServiceCatalog.normalizeEnabled(emptyList()).isEmpty())
+
+        // Summary labels stay clean for 1, 2, and 4 services
+        assertEquals("موژولی • مژه و اکستنشن", ServiceCatalog.headerSummary(listOf(ServiceCategory.LASH)))
+        assertEquals(
+            "موژولی • ناخن و مژه",
+            ServiceCatalog.headerSummary(listOf(ServiceCategory.NAIL, ServiceCategory.LASH))
+        )
+        val manySummary = ServiceCatalog.headerSummary(
+            listOf(ServiceCategory.NAIL, ServiceCategory.LASH, ServiceCategory.BROW, ServiceCategory.SKINCARE)
+        )
+        assertTrue(manySummary.contains("ناخن"))
+        assertTrue(manySummary.contains("مژه"))
+
+        // All 6 ServiceCategory labels resolve to distinct Persian labels
+        val labels = ServiceCatalog.allServices.map { ServiceCategory.label(it.id) }.toSet()
+        assertEquals(6, labels.size)
     }
 
     /**

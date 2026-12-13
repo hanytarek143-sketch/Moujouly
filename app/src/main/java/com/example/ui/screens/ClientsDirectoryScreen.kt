@@ -148,7 +148,7 @@ fun ClientsDirectoryScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "پرونده‌های مشترک ناخن و رنگ مو",
+                        text = "پرونده‌های مشترک مشتریان",
                         style = MaterialTheme.typography.labelLarge,
                         color = VelvetMulberry
                     )
@@ -172,7 +172,7 @@ fun ClientsDirectoryScreen(
                 onValueChange = onSearchChange,
                 placeholder = {
                     Text(
-                        text = "جستجوی نام، شماره، فرمول رنگ یا سبک ناخن...",
+                        text = "جستجوی نام، شماره، سلیقه یا یادداشت تخصصی...",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MauveTaupeText
                     )

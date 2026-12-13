@@ -47,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.ui.theme.ChampagneGold
@@ -129,12 +130,12 @@ fun ServiceCategoryPill(
     category: String,
     modifier: Modifier = Modifier
 ) {
-    val isHair = category == ServiceCategory.HAIR_COLOR
+    val spec = ServiceCatalog.specFor(category)
     StatusPill(
-        text = ServiceCategory.label(category),
-        containerColor = if (isHair) ChampagneGoldContainer else RosePetalContainer,
-        contentColor = if (isHair) OnChampagneGold else OnRosePetal,
-        icon = if (isHair) Icons.Rounded.Brush else Icons.Rounded.AutoAwesome,
+        text = spec.shortLabel,
+        containerColor = spec.containerColor,
+        contentColor = spec.contentColor,
+        icon = spec.icon,
         modifier = modifier
     )
 }
@@ -345,14 +346,9 @@ fun FullScreenPhotoLightbox(
                                 color = RosePetalContainer
                             )
                         }
-                        val techLine = if (visit.serviceCategory == ServiceCategory.HAIR_COLOR) {
-                            listOf(visit.hairColorFormula, visit.hairOxidantRatio, visit.hairProcessingMinutes)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" • ")
-                                .ifBlank { visit.nailFormulaNote }
-                        } else {
-                            visit.nailFormulaNote
-                        }
+                        val techLine = extractTechnicalChipsForVisit(visit)
+                            .joinToString(" • ")
+                            .ifBlank { visit.nailFormulaNote }
                         if (techLine.isNotBlank()) {
                             Text(
                                 text = techLine,
