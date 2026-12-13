@@ -102,6 +102,27 @@ interface RozetDao {
     @Query("UPDATE appointments SET status = :status WHERE id = :appointmentId")
     suspend fun updateAppointmentStatus(appointmentId: Long, status: String)
 
+    @Query(
+        "UPDATE appointments SET dateKey = :dateKey, jalaliDateLabel = :jalaliDateLabel, " +
+            "timeSlot = :timeSlot, note = :note WHERE id = :appointmentId AND linkedVisitId IS NULL"
+    )
+    suspend fun rescheduleAppointment(
+        appointmentId: Long,
+        dateKey: String,
+        jalaliDateLabel: String,
+        timeSlot: String,
+        note: String
+    )
+
+    @Query(
+        "SELECT * FROM appointments WHERE dateKey = :dateKey AND timeSlot = :timeSlot " +
+            "AND status IN ('SCHEDULED', 'IN_PROGRESS')"
+    )
+    suspend fun getActiveAppointmentsAtSlot(
+        dateKey: String,
+        timeSlot: String
+    ): List<AppointmentEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertVisit(visit: VisitEntity): Long
 

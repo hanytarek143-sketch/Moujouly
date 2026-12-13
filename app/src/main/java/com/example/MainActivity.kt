@@ -59,9 +59,11 @@ import com.example.ui.screens.FreshVisitStudioCanvas
 import com.example.ui.screens.MyServicesBottomSheet
 import com.example.ui.screens.ProfessionOnboardingScreen
 import com.example.ui.screens.TodayScheduleScreen
+import com.example.ui.sheets.ManageAppointmentBottomSheet
 import com.example.ui.sheets.MojoliThemeBottomSheet
 import com.example.ui.sheets.NewAppointmentBottomSheet
 import com.example.ui.sheets.NewClientBottomSheet
+import com.example.ui.sheets.StudioSettingsBottomSheet
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RozetTheme
 import com.example.ui.theme.StudioMotionSpecs
@@ -331,6 +333,7 @@ private fun TodayTabHost(
     val selectedDayOffset by viewModel.selectedDayOffset.collectAsStateWithLifecycle()
     val scheduleFilter by viewModel.scheduleFilter.collectAsStateWithLifecycle()
     val appointments by viewModel.selectedDayAppointments.collectAsStateWithLifecycle()
+    val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
     val payments by viewModel.paymentsWithClients.collectAsStateWithLifecycle()
     val allClients by viewModel.allClients.collectAsStateWithLifecycle()
     val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
@@ -339,6 +342,7 @@ private fun TodayTabHost(
         selectedDayOffset = selectedDayOffset,
         scheduleFilter = scheduleFilter,
         appointments = appointments,
+        allAppointments = allAppointments,
         payments = payments,
         totalClientCount = allClients.size,
         enabledServices = enabledServices,
@@ -358,10 +362,12 @@ private fun TodayTabHost(
             )
         },
         onStartAppointment = viewModel::markAppointmentInProgress,
-        onAddAppointment = { viewModel.openNewAppointmentSheet() },
+        onManageAppointment = viewModel::openManageAppointmentSheet,
+        onAddAppointment = {
+            viewModel.openNewAppointmentSheet(initialDayOffset = selectedDayOffset)
+        },
         onAddClient = { viewModel.openNewClientSheet() },
-        onOpenMyServices = viewModel::openMyServicesSheet,
-        onOpenThemePicker = viewModel::openThemeSheet,
+        onOpenSettings = viewModel::openSettingsSheet,
         onEnterDemoMode = viewModel::enterDemoMode,
         onExitDemoMode = viewModel::exitDemoMode,
         listState = listState
@@ -415,12 +421,14 @@ private fun FinanceTabHost(
 ) {
     val payments by viewModel.paymentsWithClients.collectAsStateWithLifecycle()
     val pendingDeposits by viewModel.pendingDeposits.collectAsStateWithLifecycle()
+    val canceledDeposits by viewModel.canceledDeposits.collectAsStateWithLifecycle()
     val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
     val financeMethodFilter by viewModel.financeMethodFilter.collectAsStateWithLifecycle()
 
     FinanceLedgerScreen(
         payments = payments,
         pendingDeposits = pendingDeposits,
+        canceledDeposits = canceledDeposits,
         allVisits = allVisits,
         selectedMethodFilter = financeMethodFilter,
         isDemoMode = isDemoMode,
@@ -478,6 +486,7 @@ private fun ClientProfileStageHost(
             onBookNewAppointment = {
                 viewModel.openNewAppointmentSheet(clientId = detail.client.id)
             },
+            onManageAppointment = viewModel::openManageAppointmentSheet,
             onOpenPhotoLightbox = viewModel::openPhotoLightbox,
             onSettleVisitBalance = { visitId, remaining ->
                 viewModel.settleBalance(
@@ -542,23 +551,53 @@ private fun LightboxOverlayHost(
 @Composable
 private fun ActiveSheetsHost(viewModel: RozetViewModel) {
     val activeSheet by viewModel.activeSheet.collectAsStateWithLifecycle()
+    val isSettingsSheetOpen by viewModel.isSettingsSheetOpen.collectAsStateWithLifecycle()
     val isMyServicesSheetOpen by viewModel.isMyServicesSheetOpen.collectAsStateWithLifecycle()
     val isThemeSheetOpen by viewModel.isThemeSheetOpen.collectAsStateWithLifecycle()
     val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
+    val isDemoMode by viewModel.isDemoMode.collectAsStateWithLifecycle()
+    val currentTheme by viewModel.selectedTheme.collectAsStateWithLifecycle()
 
     when (val sheet = activeSheet) {
         StudioSheet.None -> Unit
         is StudioSheet.NewAppointment -> {
             val allClients by viewModel.allClients.collectAsStateWithLifecycle()
+            val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
             val isSavingAppointment by viewModel.isSavingAppointment.collectAsStateWithLifecycle()
             NewAppointmentBottomSheet(
                 clients = allClients,
+                existingAppointments = allAppointments,
                 enabledServices = enabledServices,
                 preselectedClientId = sheet.preselectedClientId,
+                initialDayOffset = sheet.initialDayOffset,
                 isSaving = isSavingAppointment,
                 onDismiss = viewModel::dismissSheet,
                 onSave = viewModel::saveAppointment
             )
+        }
+
+        is StudioSheet.ManageAppointment -> {
+            val allClients by viewModel.allClients.collectAsStateWithLifecycle()
+            val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
+            val isSavingAppointment by viewModel.isSavingAppointment.collectAsStateWithLifecycle()
+            val appointment = allAppointments.firstOrNull { it.id == sheet.appointmentId }
+            val client = appointment?.let { appt -> allClients.firstOrNull { it.id == appt.clientId } }
+            if (appointment != null && client != null) {
+                ManageAppointmentBottomSheet(
+                    appointment = appointment,
+                    clientName = client.fullName,
+                    existingAppointments = allAppointments,
+                    clients = allClients,
+                    isSaving = isSavingAppointment,
+                    onDismiss = viewModel::dismissSheet,
+                    onReschedule = viewModel::rescheduleAppointment,
+                    onCancelAppointment = viewModel::cancelAppointment
+                )
+            } else {
+                LaunchedEffect(sheet.appointmentId) {
+                    viewModel.dismissSheet()
+                }
+            }
         }
 
         StudioSheet.NewClient -> {
@@ -572,6 +611,25 @@ private fun ActiveSheetsHost(viewModel: RozetViewModel) {
         }
     }
 
+    if (isSettingsSheetOpen) {
+        StudioSettingsBottomSheet(
+            enabledServices = enabledServices,
+            currentTheme = currentTheme,
+            isDemoMode = isDemoMode,
+            onOpenMyServices = {
+                viewModel.dismissSettingsSheet()
+                viewModel.openMyServicesSheet()
+            },
+            onOpenThemePicker = {
+                viewModel.dismissSettingsSheet()
+                viewModel.openThemeSheet()
+            },
+            onEnterDemoMode = viewModel::enterDemoMode,
+            onExitDemoMode = viewModel::exitDemoMode,
+            onDismiss = viewModel::dismissSettingsSheet
+        )
+    }
+
     if (isMyServicesSheetOpen) {
         MyServicesBottomSheet(
             currentServices = enabledServices,
@@ -581,7 +639,6 @@ private fun ActiveSheetsHost(viewModel: RozetViewModel) {
     }
 
     if (isThemeSheetOpen) {
-        val currentTheme by viewModel.selectedTheme.collectAsStateWithLifecycle()
         MojoliThemeBottomSheet(
             currentTheme = currentTheme,
             onSelectTheme = viewModel::selectTheme,

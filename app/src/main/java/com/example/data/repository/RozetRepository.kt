@@ -60,6 +60,20 @@ data class ClientDetail(
 
     fun activeAppointmentForToday(todayKey: String): AppointmentEntity? =
         activeAppointmentsForToday(todayKey).firstOrNull()
+
+    fun activeAppointmentsFromDate(fromDateKey: String): List<AppointmentEntity> =
+        appointments.filter {
+            it.dateKey >= fromDateKey &&
+                it.linkedVisitId == null &&
+                (it.status == AppointmentStatus.IN_PROGRESS || it.status == AppointmentStatus.SCHEDULED)
+        }.sortedWith(compareBy<AppointmentEntity> { it.dateKey }.thenBy { it.timeSlot })
+
+    fun canceledAppointmentsWithDeposits(): List<AppointmentEntity> =
+        appointments.filter {
+            it.status == AppointmentStatus.CANCELED &&
+                it.depositAmount > 0L &&
+                it.depositAppliedVisitId == null
+        }.sortedByDescending { it.dateKey }
 }
 
 data class PaymentWithClient(
@@ -206,6 +220,28 @@ class RozetRepository(
             }
     }.flowOn(computationDispatcher).distinctUntilChanged()
 
+    /**
+     * Canceled appointments that still have a recorded deposit in the ledger.
+     * Money is NEVER deleted or silently refunded when an appointment is canceled;
+     * it stays transparently surfaced here until the specialist handles it explicitly.
+     */
+    val canceledDeposits: Flow<List<PendingDepositItem>> = combine(
+        dao.observeAllAppointments(),
+        dao.observeClients()
+    ) { appointments, clients ->
+        val clientMap = clients.associateBy { it.id }
+        appointments
+            .filter {
+                it.depositAmount > 0L &&
+                    it.depositAppliedVisitId == null &&
+                    it.status == AppointmentStatus.CANCELED
+            }
+            .mapNotNull { appt ->
+                val client = clientMap[appt.clientId] ?: return@mapNotNull null
+                PendingDepositItem(appointment = appt, clientName = client.fullName)
+            }
+    }.flowOn(computationDispatcher).distinctUntilChanged()
+
     val paymentsWithClients: Flow<List<PaymentWithClient>> = combine(
         dao.observeAllPayments(),
         dao.observeClients()
@@ -340,6 +376,62 @@ class RozetRepository(
 
     suspend fun updateAppointmentStatus(appointmentId: Long, status: String) {
         dao.updateAppointmentStatus(appointmentId, status)
+    }
+
+    /**
+     * Reschedules an existing active appointment IN PLACE.
+     * Preserves the exact appointment ID, linked deposit payment row, and receipt date —
+     * NEVER creates a second appointment or a second deposit entry.
+     */
+    suspend fun rescheduleAppointment(
+        appointmentId: Long,
+        newDateKey: String,
+        newJalaliDateLabel: String,
+        newTimeSlot: String,
+        newNote: String
+    ) {
+        val existing = dao.getAppointmentById(appointmentId)
+            ?: throw IllegalStateException("نوبت مورد نظر پیدا نشد")
+        if (existing.linkedVisitId != null || existing.status == AppointmentStatus.COMPLETED) {
+            throw IllegalStateException("نوبت تکمیل‌شده قابل تغییر زمان نیست")
+        }
+        if (existing.status == AppointmentStatus.CANCELED) {
+            throw IllegalStateException("نوبت لغوشده قابل جابه‌جایی نیست")
+        }
+        dao.rescheduleAppointment(
+            appointmentId = appointmentId,
+            dateKey = newDateKey,
+            jalaliDateLabel = newJalaliDateLabel,
+            timeSlot = newTimeSlot,
+            note = newNote.trim()
+        )
+    }
+
+    /**
+     * Cancels an open appointment without deleting or silently refunding any recorded deposit.
+     * Returns the appointment's unapplied deposit amount (0 if none) so UI can inform the user clearly.
+     */
+    suspend fun cancelAppointment(appointmentId: Long): Long {
+        val existing = dao.getAppointmentById(appointmentId)
+            ?: throw IllegalStateException("نوبت مورد نظر پیدا نشد")
+        if (existing.linkedVisitId != null || existing.status == AppointmentStatus.COMPLETED) {
+            throw IllegalStateException("نوبت تکمیل‌شده قابل لغو نیست")
+        }
+        dao.updateAppointmentStatus(appointmentId, AppointmentStatus.CANCELED)
+        return if (existing.depositAmount > 0L && existing.depositAppliedVisitId == null) {
+            existing.depositAmount
+        } else {
+            0L
+        }
+    }
+
+    suspend fun findTimeSlotConflicts(
+        dateKey: String,
+        timeSlot: String,
+        excludeAppointmentId: Long? = null
+    ): List<AppointmentEntity> {
+        return dao.getActiveAppointmentsAtSlot(dateKey, timeSlot)
+            .filter { it.id != excludeAppointmentId }
     }
 
     suspend fun addClient(

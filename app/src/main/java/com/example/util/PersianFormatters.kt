@@ -47,6 +47,70 @@ object PersianFormatters {
 
     fun formatToman(amount: Long): String = "${formatNumber(amount)} تومان"
 
+    const val MAX_VALID_TOMAN = 10_000_000_000L
+
+    fun normalizeDigitsToEnglish(input: String): String {
+        if (input.isEmpty()) return ""
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            when {
+                ch in '۰'..'۹' -> sb.append(('0' + (ch - '۰')))
+                ch in '٠'..'٩' -> sb.append(('0' + (ch - '٠')))
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Normalizes Persian/Arabic characters (ي->ی, ك->ک, ة->ه, ZWNJ->space) and converts
+     * Persian/Arabic digits to English digits so searching by name or phone works seamlessly
+     * regardless of keyboard layout or digit script.
+     */
+    fun normalizeForSearch(input: String): String {
+        if (input.isBlank()) return ""
+        val sb = StringBuilder(input.length)
+        var prevSpace = false
+        for (ch in input.trim()) {
+            val mapped = when (ch) {
+                'ي', 'ى', 'ئ' -> 'ی'
+                'ك' -> 'ک'
+                'ة' -> 'ه'
+                'أ', 'إ', 'آ' -> 'ا'
+                in '۰'..'۹' -> ('0' + (ch - '۰'))
+                in '٠'..'٩' -> ('0' + (ch - '٠'))
+                '\u200C', '\u00A0', '-', '_', '(', ')' -> ' '
+                else -> ch.lowercaseChar()
+            }
+            if (mapped.isWhitespace()) {
+                if (!prevSpace && sb.isNotEmpty()) {
+                    sb.append(' ')
+                    prevSpace = true
+                }
+            } else {
+                sb.append(mapped)
+                prevSpace = false
+            }
+        }
+        return sb.toString().trim()
+    }
+
+    /**
+     * Extracts strictly digits (normalized to ASCII '0'..'9') for phone-number substring matching.
+     */
+    fun extractNormalizedDigits(input: String): String {
+        if (input.isEmpty()) return ""
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            when {
+                ch in '0'..'9' -> sb.append(ch)
+                ch in '۰'..'۹' -> sb.append(('0' + (ch - '۰')))
+                ch in '٠'..'٩' -> sb.append(('0' + (ch - '٠')))
+            }
+        }
+        return sb.toString()
+    }
+
     fun parseTomanInput(raw: String): Long {
         if (raw.isEmpty()) return 0L
         val sb = StringBuilder(raw.length)
@@ -58,6 +122,57 @@ object PersianFormatters {
             }
         }
         return if (sb.isEmpty()) 0L else sb.toString().toLongOrNull() ?: 0L
+    }
+
+    /**
+     * Strict amount parser for form validation:
+     * - Blank input -> 0L (valid empty)
+     * - Contains invalid characters (letters, minus sign, symbols other than commas/spaces) -> null
+     * - Exceeds realistic Toman upper bound or Long overflow -> null
+     */
+    fun parseStrictTomanOrNull(raw: String): Long? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return 0L
+        val sb = StringBuilder(trimmed.length)
+        for (ch in trimmed) {
+            when {
+                ch in '0'..'9' -> sb.append(ch)
+                ch in '۰'..'۹' -> sb.append(('0' + (ch - '۰')))
+                ch in '٠'..'٩' -> sb.append(('0' + (ch - '٠')))
+                ch == ',' || ch == '٬' || ch == ' ' || ch == '_' -> Unit
+                else -> return null
+            }
+        }
+        if (sb.isEmpty()) return null
+        val value = sb.toString().toLongOrNull() ?: return null
+        if (value < 0L || value > MAX_VALID_TOMAN) return null
+        return value
+    }
+
+    /**
+     * Parses a user-entered 24h time string (Persian, Arabic, or English digits; e.g. "۱۴:۱۵", "9:5", "1830")
+     * into canonical "HH:mm" format, or returns null if invalid.
+     */
+    fun normalizeTimeSlotOrNull(raw: String): String? {
+        val normalized = normalizeDigitsToEnglish(raw.trim())
+            .replace('٫', ':')
+            .replace('.', ':')
+            .replace(' ', ':')
+        if (normalized.isEmpty()) return null
+        val parts = if (':' in normalized) {
+            normalized.split(':').filter { it.isNotEmpty() }
+        } else if (normalized.length == 4 && normalized.all { it.isDigit() }) {
+            listOf(normalized.substring(0, 2), normalized.substring(2, 4))
+        } else if (normalized.length in 1..2 && normalized.all { it.isDigit() }) {
+            listOf(normalized, "00")
+        } else {
+            return null
+        }
+        if (parts.size != 2) return null
+        val hour = parts[0].toIntOrNull() ?: return null
+        val minute = parts[1].toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return String.format(Locale.US, "%02d:%02d", hour, minute)
     }
 
     fun todayDateKey(): String {
@@ -81,6 +196,106 @@ object PersianFormatters {
             cal.get(Calendar.MONTH) + 1,
             cal.get(Calendar.DAY_OF_MONTH)
         )
+    }
+
+    /**
+     * Converts a canonical "YYYY-MM-DD" dateKey back into a daysOffset relative to today.
+     */
+    fun dayOffsetFromDateKey(dateKey: String): Int? {
+        val parts = dateKey.split('-')
+        if (parts.size != 3) return null
+        val y = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        val d = parts[2].toIntOrNull() ?: return null
+        val today = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val target = Calendar.getInstance().apply {
+            set(Calendar.YEAR, y)
+            set(Calendar.MONTH, m - 1)
+            set(Calendar.DAY_OF_MONTH, d)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val diffMs = target.timeInMillis - today.timeInMillis
+        return kotlin.math.round(diffMs.toDouble() / 86_400_000.0).toInt()
+    }
+
+    fun relativeDayTitle(daysOffset: Int): String = when (daysOffset) {
+        0 -> "امروز"
+        1 -> "فردا"
+        2 -> "پس‌فردا"
+        -1 -> "دیروز"
+        else -> jalaliDateLabel(daysOffset = daysOffset, includeWeekday = false, includeYear = false)
+    }
+
+    fun jalaliPartsForOffset(daysOffset: Int): Triple<Int, Int, Int> {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_MONTH, daysOffset)
+        return gregorianToJalali(
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
+    fun jalaliMonthName(jm: Int): String = jalaliMonthNames[(jm - 1).coerceIn(0, 11)]
+
+    fun jalaliMonthLength(jy: Int, jm: Int): Int = when (jm) {
+        in 1..6 -> 31
+        in 7..11 -> 30
+        12 -> if (isJalaliLeapYear(jy)) 30 else 29
+        else -> 30
+    }
+
+    /**
+     * Converts a Jalali date (jy, jm, jd) to daysOffset relative to today.
+     */
+    fun dayOffsetFromJalali(jy: Int, jm: Int, jd: Int): Int {
+        val (gy, gm, gd) = jalaliToGregorian(jy, jm, jd)
+        val today = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val target = Calendar.getInstance().apply {
+            set(Calendar.YEAR, gy)
+            set(Calendar.MONTH, gm - 1)
+            set(Calendar.DAY_OF_MONTH, gd)
+            set(Calendar.HOUR_OF_DAY, 12)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return kotlin.math.round((target.timeInMillis - today.timeInMillis).toDouble() / 86_400_000.0).toInt()
+    }
+
+    /**
+     * Returns Persian weekday column index (0 = شنبه ... 6 = جمعه) for a given Jalali date.
+     */
+    fun persianWeekdayIndex(jy: Int, jm: Int, jd: Int): Int {
+        val (gy, gm, gd) = jalaliToGregorian(jy, jm, jd)
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, gy)
+            set(Calendar.MONTH, gm - 1)
+            set(Calendar.DAY_OF_MONTH, gd)
+        }
+        return when (cal.get(Calendar.DAY_OF_WEEK)) {
+            Calendar.SATURDAY -> 0
+            Calendar.SUNDAY -> 1
+            Calendar.MONDAY -> 2
+            Calendar.TUESDAY -> 3
+            Calendar.WEDNESDAY -> 4
+            Calendar.THURSDAY -> 5
+            Calendar.FRIDAY -> 6
+            else -> 0
+        }
     }
 
     fun jalaliTodayFull(): String = jalaliDateLabel(daysOffset = 0, includeWeekday = true, includeYear = false)
@@ -127,6 +342,50 @@ object PersianFormatters {
                 append(yearStr)
             }
         }
+    }
+
+    private fun isJalaliLeapYear(jy: Int): Boolean {
+        val (gy1, gm1, gd1) = jalaliToGregorian(jy, 12, 29)
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, gy1)
+            set(Calendar.MONTH, gm1 - 1)
+            set(Calendar.DAY_OF_MONTH, gd1)
+            add(Calendar.DAY_OF_MONTH, 1)
+        }
+        val (ny, nm, nd) = gregorianToJalali(
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+        return ny == jy && nm == 12 && nd == 30
+    }
+
+    private fun jalaliToGregorian(jyIn: Int, jm: Int, jd: Int): Triple<Int, Int, Int> {
+        val jy = jyIn + 1595
+        var days = -355668 + (365 * jy) + ((jy / 33) * 8) + (((jy % 33) + 3) / 4) + jd +
+            if (jm < 7) (jm - 1) * 31 else ((jm - 7) * 30) + 186
+        var gy = 400 * (days / 146097)
+        days %= 146097
+        if (days > 36524) {
+            gy += 100 * (--days / 36524)
+            days %= 36524
+            if (days >= 365) days++
+        }
+        gy += 4 * (days / 1461)
+        days %= 1461
+        if (days > 365) {
+            gy += (days - 1) / 365
+            days = (days - 1) % 365
+        }
+        var gd = days + 1
+        val isGregLeap = (gy % 4 == 0 && gy % 100 != 0) || (gy % 400 == 0)
+        val salA = intArrayOf(0, 31, if (isGregLeap) 29 else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+        var gm = 1
+        while (gm <= 12 && gd > salA[gm]) {
+            gd -= salA[gm]
+            gm++
+        }
+        return Triple(gy, gm, gd)
     }
 
     private fun gregorianToJalali(gy: Int, gm: Int, gd: Int): Triple<Int, Int, Int> {

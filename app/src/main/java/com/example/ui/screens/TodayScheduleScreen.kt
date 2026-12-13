@@ -36,15 +36,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NoteAlt
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -57,7 +61,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.AppointmentEntity
 import com.example.data.local.AppointmentStatus
 import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
@@ -78,6 +86,7 @@ import com.example.data.repository.AppointmentWithClient
 import com.example.data.repository.PaymentWithClient
 import com.example.ui.ScheduleFilter
 import com.example.ui.components.DemoModeBanner
+import com.example.ui.components.JalaliDatePickerSheet
 import com.example.ui.components.MojoliEditorialIllustration
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.ServiceCategoryPill
@@ -114,6 +123,7 @@ fun TodayScheduleScreen(
     selectedDayOffset: Int,
     scheduleFilter: ScheduleFilter,
     appointments: List<AppointmentWithClient>,
+    allAppointments: List<AppointmentEntity>,
     payments: List<PaymentWithClient>,
     totalClientCount: Int,
     enabledServices: List<String>,
@@ -126,16 +136,27 @@ fun TodayScheduleScreen(
     onOpenClientProfile: (clientId: Long, sourceCardKey: String) -> Unit,
     onStartFreshVisitFromAppointment: (AppointmentWithClient) -> Unit,
     onStartAppointment: (Long) -> Unit,
+    onManageAppointment: (Long) -> Unit,
     onAddAppointment: () -> Unit,
     onAddClient: () -> Unit,
-    onOpenMyServices: () -> Unit,
-    onOpenThemePicker: () -> Unit = {},
+    onOpenSettings: () -> Unit,
     onEnterDemoMode: () -> Unit,
     onExitDemoMode: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
+    var calendarPickerOpen by rememberSaveable { mutableStateOf(false) }
+
     val todayKey = remember { PersianFormatters.todayDateKey() }
+    val selectedDayTitle = remember(selectedDayOffset) {
+        PersianFormatters.relativeDayTitle(selectedDayOffset)
+    }
+    val appointmentCountsByDate = remember(allAppointments) {
+        allAppointments
+            .filter { it.status != AppointmentStatus.CANCELED }
+            .groupingBy { it.dateKey }
+            .eachCount()
+    }
     val todayIncome = remember(payments, todayKey) {
         payments.filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
     }
@@ -148,6 +169,10 @@ fun TodayScheduleScreen(
                 it.appointment.status == AppointmentStatus.IN_PROGRESS
         }
     }
+    val canceledCount = remember(appointments) {
+        appointments.count { it.appointment.status == AppointmentStatus.CANCELED }
+    }
+    val activeDayCount = completedCount + pendingCount
     val spotlightAppointment = remember(appointments) {
         appointments.firstOrNull { it.appointment.status == AppointmentStatus.IN_PROGRESS }
             ?: appointments.firstOrNull { it.appointment.status == AppointmentStatus.SCHEDULED }
@@ -161,6 +186,9 @@ fun TodayScheduleScreen(
             }
             ScheduleFilter.COMPLETED -> appointments.filter {
                 it.appointment.status == AppointmentStatus.COMPLETED
+            }
+            ScheduleFilter.CANCELED -> appointments.filter {
+                it.appointment.status == AppointmentStatus.CANCELED
             }
         }
     }
@@ -221,24 +249,28 @@ fun TodayScheduleScreen(
                 StudioScheduleHeader(
                     selectedDayOffset = selectedDayOffset,
                     enabledServices = enabledServices,
-                    isDemoMode = isDemoMode,
                     reduceMotion = reduceMotion,
                     onSelectDayOffset = onSelectDayOffset,
-                    onOpenMyServices = onOpenMyServices,
-                    onOpenThemePicker = onOpenThemePicker,
-                    onEnterDemoMode = onEnterDemoMode
+                    onOpenCalendar = { calendarPickerOpen = true },
+                    onOpenSettings = onOpenSettings
                 )
             }
 
             item(key = "metrics", contentType = "metrics") {
+                val summaryCaption = buildString {
+                    append("${PersianFormatters.toPersianDigits(completedCount)} انجام‌شده • ${PersianFormatters.toPersianDigits(pendingCount)} باقی‌مانده")
+                    if (canceledCount > 0) {
+                        append(" • ${PersianFormatters.toPersianDigits(canceledCount)} لغو")
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     EditorialSummaryCard(
-                        title = if (selectedDayOffset == 0) "نوبت‌های امروز" else "نوبت‌های فردا",
-                        value = "${PersianFormatters.toPersianDigits(appointments.size)} نوبت",
-                        caption = "${PersianFormatters.toPersianDigits(completedCount)} انجام‌شده • ${PersianFormatters.toPersianDigits(pendingCount)} باقی‌مانده",
+                        title = "نوبت‌های $selectedDayTitle",
+                        value = "${PersianFormatters.toPersianDigits(activeDayCount)} نوبت",
+                        caption = summaryCaption,
                         accentColor = VelvetMulberry,
                         containerColor = IvoryCard,
                         modifier = Modifier.weight(1f)
@@ -266,12 +298,13 @@ fun TodayScheduleScreen(
                         onOpenProfile = {
                             onOpenClientProfile(spotlightAppointment.client.id, heroCardKey)
                         },
-                        onStartFreshVisit = { onStartFreshVisitFromAppointment(spotlightAppointment) }
+                        onStartFreshVisit = { onStartFreshVisitFromAppointment(spotlightAppointment) },
+                        onManageAppointment = { onManageAppointment(spotlightAppointment.appointment.id) }
                     )
                 }
             }
 
-            if (!isDemoMode && totalClientCount == 0 && appointments.isEmpty()) {
+            if (!isDemoMode && totalClientCount == 0 && appointments.isEmpty() && selectedDayOffset == 0) {
                 item(key = "real_studio_welcome") {
                     RealStudioWelcomeCard(
                         onAddClient = onAddClient,
@@ -287,7 +320,7 @@ fun TodayScheduleScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (selectedDayOffset == 0) "برنامه زمانی امروز" else "برنامه زمانی فردا",
+                                text = "برنامه زمانی $selectedDayTitle",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = EspressoPlumInk
                             )
@@ -312,9 +345,19 @@ fun TodayScheduleScreen(
                     }
                 }
 
-                if (filteredAppointments.isEmpty()) {
+                if (appointments.isEmpty()) {
                     item(key = "empty_schedule") {
-                        EmptyScheduleCard(onAddAppointment = onAddAppointment)
+                        EmptyScheduleCard(
+                            dayTitle = selectedDayTitle,
+                            onAddAppointment = onAddAppointment
+                        )
+                    }
+                } else if (filteredAppointments.isEmpty()) {
+                    item(key = "filter_empty_schedule") {
+                        FilterEmptyScheduleCard(
+                            filterLabel = scheduleFilter.label,
+                            onResetFilter = { onSelectFilter(ScheduleFilter.ALL) }
+                        )
                     }
                 } else {
                     itemsIndexed(
@@ -332,26 +375,34 @@ fun TodayScheduleScreen(
                             animatedVisibilityScope = animatedVisibilityScope,
                             onOpenProfile = { onOpenClientProfile(item.client.id, apptCardKey) },
                             onStartAppointment = { onStartAppointment(item.appointment.id) },
-                            onStartFreshVisit = { onStartFreshVisitFromAppointment(item) }
+                            onStartFreshVisit = { onStartFreshVisitFromAppointment(item) },
+                            onManageAppointment = { onManageAppointment(item.appointment.id) }
                         )
                     }
                 }
             }
         }
     }
+
+    if (calendarPickerOpen) {
+        JalaliDatePickerSheet(
+            selectedDayOffset = selectedDayOffset,
+            appointmentCountsByDateKey = appointmentCountsByDate,
+            title = "انتخاب روز برنامهٔ سالن",
+            onDismiss = { calendarPickerOpen = false },
+            onSelectDayOffset = onSelectDayOffset
+        )
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StudioScheduleHeader(
     selectedDayOffset: Int,
     enabledServices: List<String>,
-    isDemoMode: Boolean,
     reduceMotion: Boolean,
     onSelectDayOffset: (Int) -> Unit,
-    onOpenMyServices: () -> Unit,
-    onOpenThemePicker: () -> Unit,
-    onEnterDemoMode: () -> Unit
+    onOpenCalendar: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val headerSummary = remember(enabledServices) { ServiceCatalog.headerSummary(enabledServices) }
     val dateHeaderLabel = remember(selectedDayOffset) {
@@ -361,10 +412,11 @@ private fun StudioScheduleHeader(
             includeYear = false
         )
     }
+    val isCustomDate = selectedDayOffset !in 0..1
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -410,6 +462,43 @@ private fun StudioScheduleHeader(
                 )
             }
 
+            // Single clean Settings entry replacing the 3 cluttered top pills
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenSettings)
+                    .testTag("header_settings_button"),
+                shape = RoundedCornerShape(50),
+                color = IvoryCard,
+                border = BorderStroke(1.dp, RoseSandBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "تنظیمات دفتر کار",
+                        tint = VelvetMulberry,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = "تنظیمات",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EspressoPlumInk,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Clean full-width date selector: Today, Tomorrow, and full Jalali Calendar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Surface(
                 shape = RoundedCornerShape(50),
                 color = IvoryCard,
@@ -432,87 +521,36 @@ private fun StudioScheduleHeader(
                     )
                 }
             }
-        }
 
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
             Surface(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onOpenMyServices)
-                    .testTag("header_my_services_button"),
+                    .clickable(onClick = onOpenCalendar)
+                    .testTag("day_toggle_calendar"),
                 shape = RoundedCornerShape(50),
-                color = RosePetalContainer.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, VelvetMulberry.copy(alpha = 0.22f))
+                color = if (isCustomDate) VelvetDockBg else IvoryCard,
+                border = BorderStroke(1.dp, if (isCustomDate) VelvetDockBg else RoseSandBorder)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = VelvetMulberry,
-                        modifier = Modifier.size(14.dp)
+                        imageVector = Icons.Rounded.CalendarMonth,
+                        contentDescription = "انتخاب تاریخ شمسی",
+                        tint = if (isCustomDate) ChampagneGoldContainer else VelvetMulberry,
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "خدمات من",
+                        text = if (isCustomDate) {
+                            PersianFormatters.jalaliDateLabel(selectedDayOffset, includeWeekday = false)
+                        } else {
+                            "تقویم"
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = VelvetMulberry,
+                        color = if (isCustomDate) Color.White else EspressoPlumInk,
                         fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            Surface(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onOpenThemePicker)
-                    .testTag("header_theme_picker_button"),
-                shape = RoundedCornerShape(50),
-                color = IvoryCard,
-                border = BorderStroke(1.dp, RoseSandBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Palette,
-                        contentDescription = null,
-                        tint = VelvetMulberry,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "تم ظاهر",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = EspressoPlumInk,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            if (!isDemoMode) {
-                Surface(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable(onClick = onEnterDemoMode)
-                        .testTag("header_demo_mode_button"),
-                    shape = RoundedCornerShape(50),
-                    color = ChampagneGoldContainer,
-                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.4f))
-                ) {
-                    Text(
-                        text = "حالت دمو",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = OnChampagneGold,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -619,7 +657,8 @@ private fun HeroSpotlightAppointmentCard(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenProfile: () -> Unit,
-    onStartFreshVisit: () -> Unit
+    onStartFreshVisit: () -> Unit,
+    onManageAppointment: () -> Unit
 ) {
     val appt = item.appointment
     val isInProgress = appt.status == AppointmentStatus.IN_PROGRESS
@@ -688,19 +727,41 @@ private fun HeroSpotlightAppointmentCard(
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Schedule,
-                                contentDescription = null,
-                                tint = ChampagneGoldContainer,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = PersianFormatters.toPersianDigits(appt.timeSlot),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = ChampagneGoldContainer
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Schedule,
+                                    contentDescription = null,
+                                    tint = ChampagneGoldContainer,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = PersianFormatters.toPersianDigits(appt.timeSlot),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ChampagneGoldContainer
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(onClick = onManageAppointment)
+                                    .testTag("hero_manage_appt_${appt.id}"),
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.14f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.EditCalendar,
+                                    contentDescription = "اصلاح یا لغو نوبت",
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .padding(7.dp)
+                                        .size(16.dp)
+                                )
+                            }
                         }
                     }
 
@@ -864,10 +925,12 @@ private fun AppointmentTimelineCard(
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenProfile: () -> Unit,
     onStartAppointment: () -> Unit,
-    onStartFreshVisit: () -> Unit
+    onStartFreshVisit: () -> Unit,
+    onManageAppointment: () -> Unit
 ) {
     val appt = item.appointment
     val isCompleted = appt.status == AppointmentStatus.COMPLETED
+    val isCanceled = appt.status == AppointmentStatus.CANCELED
     val isInProgress = appt.status == AppointmentStatus.IN_PROGRESS
     val hasAllergy = item.client.allergyNote.isNotBlank() && item.client.allergyNote != "حساسیت ندارد"
     val hasUnappliedDeposit = appt.depositAmount > 0L && appt.depositAppliedVisitId == null
@@ -875,6 +938,7 @@ private fun AppointmentTimelineCard(
     val nodeColor = when (appt.status) {
         AppointmentStatus.COMPLETED -> SageGreen
         AppointmentStatus.IN_PROGRESS -> VelvetMulberry
+        AppointmentStatus.CANCELED -> CoralAlert
         else -> ChampagneGold
     }
 
@@ -1019,6 +1083,12 @@ private fun AppointmentTimelineCard(
                                 contentColor = VelvetMulberry,
                                 icon = Icons.Rounded.AutoAwesome
                             )
+                            AppointmentStatus.CANCELED -> StatusPill(
+                                text = "لغو شده",
+                                containerColor = CoralAlertContainer,
+                                contentColor = CoralAlert,
+                                icon = Icons.Rounded.Cancel
+                            )
                             else -> StatusPill(
                                 text = "در انتظار",
                                 containerColor = AmberContainer,
@@ -1033,7 +1103,14 @@ private fun AppointmentTimelineCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ServiceCategoryPill(category = appt.serviceCategory)
-                    if (hasUnappliedDeposit) {
+                    if (hasUnappliedDeposit && isCanceled) {
+                        StatusPill(
+                            text = "بیعانهٔ لغوشده ${PersianFormatters.formatNumber(appt.depositAmount)} (در دفتر حساب)",
+                            containerColor = CoralAlertContainer,
+                            contentColor = CoralAlert,
+                            icon = Icons.Rounded.Payments
+                        )
+                    } else if (hasUnappliedDeposit) {
                         StatusPill(
                             text = "بیعانه ${PersianFormatters.formatNumber(appt.depositAmount)}",
                             containerColor = ChampagneGoldContainer,
@@ -1120,6 +1197,30 @@ private fun AppointmentTimelineCard(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (!isCompleted && !isCanceled) {
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onManageAppointment)
+                                    .testTag("manage_appt_${appt.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = SoftBlushSurface,
+                                border = BorderStroke(1.dp, RoseSandBorder)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.EditCalendar,
+                                        contentDescription = "جابه‌جایی یا لغو نوبت",
+                                        tint = EspressoPlumInk,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         if (appt.status == AppointmentStatus.SCHEDULED) {
                             Surface(
                                 modifier = Modifier
@@ -1149,7 +1250,7 @@ private fun AppointmentTimelineCard(
                             }
                         }
 
-                        if (!isCompleted) {
+                        if (!isCompleted && !isCanceled) {
                             Surface(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
@@ -1334,9 +1435,14 @@ private fun RealStudioWelcomeCard(
 }
 
 @Composable
-private fun EmptyScheduleCard(onAddAppointment: () -> Unit) {
+private fun EmptyScheduleCard(
+    dayTitle: String,
+    onAddAppointment: () -> Unit
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("today_empty_day_card"),
         shape = RoundedCornerShape(24.dp),
         color = IvoryCard,
         border = BorderStroke(1.dp, RoseSandBorder)
@@ -1350,21 +1456,21 @@ private fun EmptyScheduleCard(onAddAppointment: () -> Unit) {
         ) {
             MojoliEditorialIllustration(
                 drawableRes = R.drawable.img_empty_today_1797154194368,
-                contentDescription = "تصویرسازی برنامهٔ خالی امروز",
+                contentDescription = "تصویرسازی برنامهٔ خالی",
                 aspectRatio = 4f / 3f,
                 cornerRadius = 20.dp,
                 modifier = Modifier
-                    .fillMaxWidth(0.72f)
+                    .fillMaxWidth(0.68f)
                     .testTag("today_empty_illustration")
             )
             Text(
-                text = "نوبتی در این فیلتر ثبت نشده",
+                text = "برای $dayTitle هنوز نوبتی ثبت نشده است",
                 style = MaterialTheme.typography.titleMedium,
                 color = EspressoPlumInk,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "می‌توانید نوبت جدید اضافه کنید یا فیلتر بالا را روی «همه» بگذارید.",
+                text = "می‌توانید همین حالا نوبت جدیدی برای این تاریخ ثبت کنید یا از تقویم بالا روز دیگری را ببینید.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MauveTaupeText,
                 textAlign = TextAlign.Center
@@ -1379,6 +1485,54 @@ private fun EmptyScheduleCard(onAddAppointment: () -> Unit) {
             ) {
                 Text(
                     text = "ثبت نوبت جدید",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterEmptyScheduleCard(
+    filterLabel: String,
+    onResetFilter: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("today_filter_empty_card"),
+        shape = RoundedCornerShape(22.dp),
+        color = IvoryCard,
+        border = BorderStroke(1.dp, RoseSandBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FilterListOff,
+                contentDescription = null,
+                tint = VelvetMulberry,
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                text = "در فیلتر «$filterLabel» موردی وجود ندارد",
+                style = MaterialTheme.typography.titleSmall,
+                color = EspressoPlumInk,
+                textAlign = TextAlign.Center
+            )
+            OutlinedButton(
+                onClick = onResetFilter,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, RoseSandBorder),
+                modifier = Modifier.testTag("today_reset_filter_button")
+            ) {
+                Text(
+                    text = "نمایش همهٔ نوبت‌ها",
+                    color = VelvetMulberry,
                     fontWeight = FontWeight.Bold
                 )
             }

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.EditCalendar
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NoteAlt
 import androidx.compose.material.icons.rounded.Payments
@@ -134,6 +135,7 @@ fun ClientProfileScreen(
         referenceVisitId: Long?
     ) -> Unit,
     onBookNewAppointment: () -> Unit,
+    onManageAppointment: (Long) -> Unit = {},
     onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
     onSettleVisitBalance: (Long, Long) -> Unit,
     settlingVisitIds: Set<Long> = emptySet(),
@@ -151,8 +153,11 @@ fun ClientProfileScreen(
     val todayActiveAppointments = remember(detail.appointments, todayKey) {
         detail.activeAppointmentsForToday(todayKey)
     }
-    val disabledServiceTodayAppointments = remember(todayActiveAppointments, activeServices) {
-        todayActiveAppointments.filter { it.serviceCategory !in activeServices }
+    val upcomingActiveAppointments = remember(detail.appointments, todayKey) {
+        detail.activeAppointmentsFromDate(todayKey)
+    }
+    val canceledDepositAppointments = remember(detail.appointments) {
+        detail.canceledAppointmentsWithDeposits()
     }
 
     // Active service focus strictly constrained to the specialist's currently enabled services
@@ -170,8 +175,12 @@ fun ClientProfileScreen(
     val lastSameServiceVisit = remember(detail.visits, focusedService) {
         detail.latestCompletedVisitFor(focusedService)
     }
-    val matchingAppointment = remember(todayActiveAppointments, focusedService) {
-        todayActiveAppointments.firstOrNull { it.serviceCategory == focusedService }
+    val matchingTodayAppointments = remember(todayActiveAppointments, focusedService) {
+        todayActiveAppointments.filter { it.serviceCategory == focusedService }
+    }
+    // Never silently guess if the client has 2+ open appointments of the same service today
+    val matchingAppointment = remember(matchingTodayAppointments) {
+        if (matchingTodayAppointments.size == 1) matchingTodayAppointments.first() else null
     }
     val hasAllergy = client.allergyNote.isNotBlank() && client.allergyNote != "حساسیت ندارد"
 
@@ -442,23 +451,62 @@ fun ClientProfileScreen(
                 }
             }
 
-            // Previously booked open appointment(s) for a service later disabled in «خدمات من»
-            if (disabledServiceTodayAppointments.isNotEmpty()) {
+            // Upcoming & Today's Open Appointments (including disabled-service & next-week bookings)
+            if (upcomingActiveAppointments.isNotEmpty()) {
+                item(key = "upcoming_appointments_header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = VelvetMulberry,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "نوبت‌های باز و پیشِ‌رو",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = EspressoPlumInk,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "${PersianFormatters.toPersianDigits(upcomingActiveAppointments.size)} نوبت",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MauveTaupeText
+                        )
+                    }
+                }
+
                 items(
-                    items = disabledServiceTodayAppointments,
-                    key = { "open_disabled_appt_${it.id}" },
-                    contentType = { "disabled_appt_banner" }
+                    items = upcomingActiveAppointments,
+                    key = { "open_upcoming_appt_${it.id}" },
+                    contentType = { "upcoming_appt_card" }
                 ) { openAppt ->
                     val refVisitForAppt = remember(detail.visits, openAppt.serviceCategory) {
                         detail.latestCompletedVisitFor(openAppt.serviceCategory)
                     }
+                    val isDisabledNow = openAppt.serviceCategory !in activeServices
+                    val isTodayAppt = openAppt.dateKey == todayKey
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("profile_disabled_service_appt_${openAppt.id}"),
+                            .testTag(
+                                if (isDisabledNow) "profile_disabled_service_appt_${openAppt.id}"
+                                else "profile_upcoming_appt_${openAppt.id}"
+                            ),
                         shape = RoundedCornerShape(22.dp),
-                        color = ChampagneGoldContainer.copy(alpha = 0.72f),
-                        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.38f))
+                        color = if (isDisabledNow) ChampagneGoldContainer.copy(alpha = 0.72f) else IvoryCard,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isDisabledNow) ChampagneGold.copy(alpha = 0.38f) else RoseSandBorder
+                        )
                     ) {
                         Column(
                             modifier = Modifier
@@ -473,20 +521,23 @@ fun ClientProfileScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     ServiceCategoryPill(category = openAppt.serviceCategory)
                                     Text(
-                                        text = "نوبت باز امروز • ${PersianFormatters.toPersianDigits(openAppt.timeSlot)}",
+                                        text = "${if (isTodayAppt) "امروز" else openAppt.jalaliDateLabel} • ${PersianFormatters.toPersianDigits(openAppt.timeSlot)}",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = OnChampagneGold,
-                                        fontWeight = FontWeight.Bold
+                                        color = if (isDisabledNow) OnChampagneGold else VelvetMulberry,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 if (openAppt.depositAmount > 0L && openAppt.depositAppliedVisitId == null) {
                                     StatusPill(
                                         text = "بیعانه ${PersianFormatters.formatNumber(openAppt.depositAmount)}",
-                                        containerColor = IvoryCard,
+                                        containerColor = ChampagneGoldContainer,
                                         contentColor = OnChampagneGold,
                                         icon = Icons.Rounded.Payments
                                     )
@@ -498,35 +549,124 @@ fun ClientProfileScreen(
                                 color = EspressoPlumInk,
                                 fontWeight = FontWeight.Bold
                             )
-                            Button(
-                                onClick = {
-                                    onStartFromPriorSession(
-                                        openAppt.serviceCategory,
-                                        openAppt,
-                                        "open_appt_${openAppt.id}",
-                                        refVisitForAppt?.id
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("profile_complete_disabled_appt_${openAppt.id}"),
-                                shape = RoundedCornerShape(15.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = VelvetMulberry,
-                                    contentColor = Color.White
+                            if (isDisabledNow) {
+                                Text(
+                                    text = "این نوبت پیش از غیرفعال‌کردن این خدمت ثبت شده است و با همان خدمت و بیعانه تکمیل می‌شود.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MauveTaupeText
                                 )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onManageAppointment(openAppt.id) }
+                                        .testTag("profile_manage_appt_${openAppt.id}"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = SoftBlushSurface,
+                                    border = BorderStroke(1.dp, RoseSandBorder)
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.EditCalendar,
+                                            contentDescription = null,
+                                            tint = EspressoPlumInk,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "جابه‌جایی / لغو",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = EspressoPlumInk,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        onStartFromPriorSession(
+                                            openAppt.serviceCategory,
+                                            openAppt,
+                                            "open_appt_${openAppt.id}",
+                                            refVisitForAppt?.id
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1.25f)
+                                        .height(44.dp)
+                                        .testTag("profile_complete_disabled_appt_${openAppt.id}"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = VelvetMulberry,
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.TaskAlt,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = "ثبت برگهٔ تازه",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Canceled appointments that still hold a received deposit (never silently deleted)
+            if (canceledDepositAppointments.isNotEmpty()) {
+                item(key = "profile_canceled_deposits") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_canceled_deposits_card"),
+                        shape = RoundedCornerShape(20.dp),
+                        color = CoralAlertContainer,
+                        border = BorderStroke(1.dp, CoralAlert.copy(alpha = 0.35f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.TaskAlt,
+                                    imageVector = Icons.Rounded.WarningAmber,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = CoralAlert,
+                                    modifier = Modifier.size(17.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "تکمیل و ثبت برگهٔ تازهٔ این نوبت",
+                                    text = "بیعانهٔ نوبت لغوشده در دفتر باقی مانده است",
                                     style = MaterialTheme.typography.labelLarge,
+                                    color = CoralAlert,
                                     fontWeight = FontWeight.Bold
+                                )
+                            }
+                            canceledDepositAppointments.forEach { canceled ->
+                                Text(
+                                    text = "• نوبت ${canceled.jalaliDateLabel} (${canceled.serviceTitle}) — بیعانه: ${PersianFormatters.formatToman(canceled.depositAmount)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = EspressoPlumInk
                                 )
                             }
                         }
@@ -926,9 +1066,10 @@ fun ClientProfileScreen(
                 ) { index, visit ->
                     val visitNumber = totalVisits - index
                     val historyRefKey = "history_${visit.id}"
-                    val apptForVisitCategory = todayActiveAppointments.firstOrNull {
+                    val sameServiceToday = todayActiveAppointments.filter {
                         it.serviceCategory == visit.serviceCategory
                     }
+                    val apptForVisitCategory = if (sameServiceToday.size == 1) sameServiceToday.first() else null
                     VisitHistoryCard(
                         visit = visit,
                         visitNumber = visitNumber,

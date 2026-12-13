@@ -31,10 +31,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.FilterListOff
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +66,7 @@ import com.example.ui.components.StudioFilterChip
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.CoralAlert
+import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.DeepMulberry
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
@@ -84,6 +88,7 @@ import com.example.util.PersianFormatters
 fun FinanceLedgerScreen(
     payments: List<PaymentWithClient>,
     pendingDeposits: List<PendingDepositItem>,
+    canceledDeposits: List<PendingDepositItem> = emptyList(),
     allVisits: List<VisitEntity>,
     selectedMethodFilter: String?,
     isDemoMode: Boolean,
@@ -103,6 +108,9 @@ fun FinanceLedgerScreen(
     }
     val pendingDepositTotal = remember(pendingDeposits) {
         pendingDeposits.sumOf { it.appointment.depositAmount }
+    }
+    val canceledDepositTotal = remember(canceledDeposits) {
+        canceledDeposits.sumOf { it.appointment.depositAmount }
     }
     val totalUnpaid = remember(allVisits) {
         allVisits.sumOf { (it.totalPrice - it.paidAmount).coerceAtLeast(0L) }
@@ -343,6 +351,96 @@ fun FinanceLedgerScreen(
             }
         }
 
+        // Canceled appointment deposits: NEVER silently deleted/refunded; surfaced transparently
+        if (canceledDeposits.isNotEmpty()) {
+            item(key = "canceled_deposits_card") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("canceled_deposits_card"),
+                    shape = RoundedCornerShape(24.dp),
+                    color = CoralAlertContainer,
+                    border = BorderStroke(1.dp, CoralAlert.copy(alpha = 0.35f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = CoralAlert,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "بیعانهٔ نوبت‌های لغوشده",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = CoralAlert,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "به‌صورت خودکار حذف یا مسترد نشده‌اند و در دریافتی دفتر باقی مانده‌اند",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EspressoPlumInk
+                                    )
+                                }
+                            }
+                            Text(
+                                text = PersianFormatters.formatToman(canceledDepositTotal),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CoralAlert,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        canceledDeposits.forEach { dep ->
+                            val receiptJalali = dep.appointment.depositReceivedJalaliLabel ?: dep.appointment.jalaliDateLabel
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onOpenClientProfile(dep.appointment.clientId, "canceled_dep_${dep.appointment.id}")
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = dep.clientName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = EspressoPlumInk
+                                    )
+                                    Text(
+                                        text = "دریافت بیعانه: $receiptJalali • نوبت لغوشده: ${dep.appointment.jalaliDateLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MauveTaupeText
+                                    )
+                                }
+                                Text(
+                                    text = PersianFormatters.formatToman(dep.appointment.depositAmount),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CoralAlert,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "method_breakdown") {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -418,7 +516,7 @@ fun FinanceLedgerScreen(
             }
         }
 
-        if (filteredPayments.isEmpty()) {
+        if (payments.isEmpty()) {
             item(key = "empty_finance") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -443,7 +541,7 @@ fun FinanceLedgerScreen(
                                 .testTag("finance_empty_illustration")
                         )
                         Text(
-                            text = "هنوز دریافتی در این بخش ثبت نشده است",
+                            text = "هنوز دریافتی در دفتر حساب ثبت نشده است",
                             style = MaterialTheme.typography.titleSmall,
                             color = EspressoPlumInk,
                             textAlign = TextAlign.Center
@@ -454,6 +552,46 @@ fun FinanceLedgerScreen(
                             color = MauveTaupeText,
                             textAlign = TextAlign.Center
                         )
+                    }
+                }
+            }
+        } else if (filteredPayments.isEmpty()) {
+            item(key = "filter_empty_finance") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("finance_filter_empty_card"),
+                    shape = RoundedCornerShape(22.dp),
+                    color = IvoryCard,
+                    border = BorderStroke(1.dp, RoseSandBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FilterListOff,
+                            contentDescription = null,
+                            tint = VelvetMulberry,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = "با روش «${selectedMethodFilter?.let { PaymentMethod.label(it) } ?: ""}» پرداختی ثبت نشده است",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = EspressoPlumInk,
+                            textAlign = TextAlign.Center
+                        )
+                        OutlinedButton(
+                            onClick = { onSelectMethodFilter(null) },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, RoseSandBorder),
+                            modifier = Modifier.testTag("finance_reset_filter_button")
+                        ) {
+                            Text("نمایش همهٔ پرداخت‌ها", color = VelvetMulberry, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

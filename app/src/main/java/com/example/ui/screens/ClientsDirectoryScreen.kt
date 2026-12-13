@@ -110,24 +110,34 @@ fun ClientsDirectoryScreen(
     val clientNamesById = remember(clients) {
         clients.associate { it.client.id to it.client.fullName }
     }
+    val duplicateNormalizedNames = remember(clients) {
+        clients
+            .groupingBy { PersianFormatters.normalizeForSearch(it.client.fullName) }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+    }
     val recentLookbook = remember(allVisits) {
         allVisits.filter { !it.photoRef.isNullOrBlank() }.take(8)
     }
     val filteredClients = remember(clients, searchQuery, selectedFilter) {
-        val q = searchQuery.trim()
+        val normQ = PersianFormatters.normalizeForSearch(searchQuery)
+        val digitQ = PersianFormatters.extractNormalizedDigits(searchQuery)
         clients.filter { summary ->
             val matchesFilter = when (selectedFilter) {
                 ClientFilter.ALL -> true
                 ClientFilter.VIP -> summary.client.isVip
                 ClientFilter.UNPAID -> summary.unpaidBalance > 0L
             }
-            val matchesQuery = q.isEmpty() ||
-                summary.client.fullName.contains(q, ignoreCase = true) ||
-                summary.client.phone.contains(q, ignoreCase = true) ||
-                summary.client.preferredStyle.contains(q, ignoreCase = true) ||
-                summary.client.nailShape.contains(q, ignoreCase = true) ||
-                summary.client.formulaNotes.contains(q, ignoreCase = true) ||
-                summary.client.hairFormulaNotes.contains(q, ignoreCase = true)
+            val matchesQuery = (normQ.isEmpty() && digitQ.isEmpty()) ||
+                (normQ.isNotEmpty() && PersianFormatters.normalizeForSearch(summary.client.fullName).contains(normQ)) ||
+                (digitQ.isNotEmpty() && PersianFormatters.extractNormalizedDigits(summary.client.phone).contains(digitQ)) ||
+                (normQ.isNotEmpty() && (
+                    PersianFormatters.normalizeForSearch(summary.client.preferredStyle).contains(normQ) ||
+                        PersianFormatters.normalizeForSearch(summary.client.nailShape).contains(normQ) ||
+                        PersianFormatters.normalizeForSearch(summary.client.formulaNotes).contains(normQ) ||
+                        PersianFormatters.normalizeForSearch(summary.client.hairFormulaNotes).contains(normQ)
+                    ))
             matchesFilter && matchesQuery
         }
     }
@@ -272,7 +282,7 @@ fun ClientsDirectoryScreen(
             }
         }
 
-        if (filteredClients.isEmpty()) {
+        if (clients.isEmpty()) {
             item(key = "empty_clients") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -293,48 +303,91 @@ fun ClientsDirectoryScreen(
                             aspectRatio = 4f / 3f,
                             cornerRadius = 20.dp,
                             modifier = Modifier
-                                .fillMaxWidth(0.72f)
+                                .fillMaxWidth(0.68f)
                                 .testTag("clients_empty_illustration")
                         )
                         Text(
-                            text = if (clients.isEmpty()) "هنوز پرونده‌ای در دفتر واقعی ندارید" else "مشتری با این مشخصات پیدا نشد",
+                            text = "هنوز پرونده‌ای در دفتر واقعی ندارید",
                             style = MaterialTheme.typography.titleMedium,
                             color = EspressoPlumInk,
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = if (clients.isEmpty()) {
-                                "اولین پرونده را بسازید یا برای بررسی امکانات وارد حالت دموی جداگانه شوید."
-                            } else {
-                                "عبارت جستجو یا فیلتر انتخابی را تغییر دهید."
-                            },
+                            text = "اولین پرونده را بسازید یا برای بررسی امکانات از بخش تنظیمات وارد حالت دموی جداگانه شوید.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MauveTaupeText,
                             textAlign = TextAlign.Center
                         )
-                        if (clients.isEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = onAddClient,
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onAddClient,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VelvetMulberry,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("مشتری جدید", fontWeight = FontWeight.Bold)
+                            }
+                            if (!isDemoMode) {
+                                OutlinedButton(
+                                    onClick = onEnterDemoMode,
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = VelvetMulberry,
-                                        contentColor = Color.White
-                                    )
+                                    border = BorderStroke(1.dp, RoseSandBorder),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VelvetMulberry)
                                 ) {
-                                    Text("مشتری جدید", fontWeight = FontWeight.Bold)
-                                }
-                                if (!isDemoMode) {
-                                    OutlinedButton(
-                                        onClick = onEnterDemoMode,
-                                        shape = RoundedCornerShape(14.dp),
-                                        border = BorderStroke(1.dp, RoseSandBorder),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VelvetMulberry)
-                                    ) {
-                                        Text("حالت دمو", fontWeight = FontWeight.SemiBold)
-                                    }
+                                    Text("حالت دمو", fontWeight = FontWeight.SemiBold)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        } else if (filteredClients.isEmpty()) {
+            item(key = "filter_empty_clients") {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("clients_filter_empty_card"),
+                    shape = RoundedCornerShape(22.dp),
+                    color = IvoryCard,
+                    border = BorderStroke(1.dp, RoseSandBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonSearch,
+                            contentDescription = null,
+                            tint = VelvetMulberry,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = "مشتری با این جستجو یا فیلتر پیدا نشد",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = EspressoPlumInk,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "می‌توانید عبارت جستجو را پاک کنید یا فیلتر را روی «همه» برگردانید.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MauveTaupeText,
+                            textAlign = TextAlign.Center
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                onSearchChange("")
+                                onSelectFilter(ClientFilter.ALL)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, RoseSandBorder),
+                            modifier = Modifier.testTag("clients_reset_filters_button")
+                        ) {
+                            Text("پاک کردن جستجو و فیلتر", color = VelvetMulberry, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -346,9 +399,11 @@ fun ClientsDirectoryScreen(
                 contentType = { "client_card" }
             ) { summary ->
                 val cardKey = "client_${summary.client.id}"
+                val isDuplicateName = PersianFormatters.normalizeForSearch(summary.client.fullName) in duplicateNormalizedNames
                 ClientDirectoryCard(
                     summary = summary,
                     cardKey = cardKey,
+                    isDuplicateName = isDuplicateName,
                     reduceMotion = reduceMotion,
                     sharedTransitionScope = sharedTransitionScope,
                     animatedVisibilityScope = animatedVisibilityScope,
@@ -427,6 +482,7 @@ private fun LookbookPreviewTile(
 private fun ClientDirectoryCard(
     summary: ClientSummary,
     cardKey: String,
+    isDuplicateName: Boolean,
     reduceMotion: Boolean,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -488,7 +544,7 @@ private fun ClientDirectoryCard(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -505,12 +561,26 @@ private fun ClientDirectoryCard(
                         if (client.isVip) {
                             VipBadge()
                         }
+                        if (isDuplicateName) {
+                            StatusPill(
+                                text = "نام مشابه",
+                                containerColor = RosePetalContainer,
+                                contentColor = VelvetMulberry
+                            )
+                        }
                     }
 
                     Text(
-                        text = client.preferredStyle,
+                        text = buildString {
+                            append(client.phone)
+                            if (client.preferredStyle.isNotBlank()) {
+                                append(" • ")
+                                append(client.preferredStyle)
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MauveTaupeText,
+                        color = if (isDuplicateName) EspressoPlumInk else MauveTaupeText,
+                        fontWeight = if (isDuplicateName) FontWeight.Medium else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

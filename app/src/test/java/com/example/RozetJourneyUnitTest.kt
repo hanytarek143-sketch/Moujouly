@@ -20,6 +20,9 @@ import com.example.ui.RozetViewModel
 import com.example.ui.StudioSheet
 import com.example.ui.components.StudioTab
 import com.example.ui.components.extractTechnicalChipsForVisit
+import com.example.ui.components.filterClientsForSearch
+import com.example.ui.screens.findOpenAppointmentsForFreshVisit
+import com.example.ui.screens.hasFreshVisitDraft
 import com.example.ui.screens.resolveActiveAppointmentForFreshVisit
 import com.example.ui.screens.resolveInitialServiceCategory
 import com.example.ui.theme.MojoliThemePreset
@@ -1371,6 +1374,247 @@ class RozetJourneyUnitTest {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun salonReadiness_rescheduleAndCancelDeposit_conflictDetection_and_strictValidation() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val dao = InMemoryRozetDao()
+            val repo = RozetRepository(dao)
+            val store = InMemoryProfessionStore(
+                initialCompleted = true,
+                initialServices = listOf(ServiceCategory.NAIL, ServiceCategory.LASH)
+            )
+            val vm = RozetViewModel(
+                realRepository = repo,
+                professionStore = store,
+                createIsolatedDemoDb = { error("Not needed in this test") }
+            )
+
+            // 1. Strict amount & time validation + Jalali offset roundtrip
+            assertEquals(1_250_000L, PersianFormatters.parseStrictTomanOrNull("۱,۲۵۰,۰۰۰"))
+            assertEquals(0L, PersianFormatters.parseStrictTomanOrNull(""))
+            assertNull(PersianFormatters.parseStrictTomanOrNull("12abc"))
+            assertNull(PersianFormatters.parseStrictTomanOrNull("-50000"))
+            assertNull(PersianFormatters.parseStrictTomanOrNull("99999999999999"))
+
+            assertEquals("16:15", PersianFormatters.normalizeTimeSlotOrNull("۱۶:۱۵"))
+            assertEquals("09:05", PersianFormatters.normalizeTimeSlotOrNull("9:5"))
+            assertNull(PersianFormatters.normalizeTimeSlotOrNull("25:00"))
+            assertNull(PersianFormatters.normalizeTimeSlotOrNull("۱۴:۶۰"))
+
+            val nextWeekParts = PersianFormatters.jalaliPartsForOffset(7)
+            assertEquals(7, PersianFormatters.dayOffsetFromJalali(nextWeekParts.first, nextWeekParts.second, nextWeekParts.third))
+            assertEquals(7, PersianFormatters.dayOffsetFromDateKey(PersianFormatters.offsetDateKey(7)))
+
+            // 2. Book appointment for next week (+7) with deposit, reschedule in-place to +9
+            val clientA = repo.addClient("سارا محمدی", "۰۹۱۲۱۱۱۱۱۱۱", "لمینت", "بادامی", "", "", "", false)
+            val clientB = repo.addClient("مینا حسینی", "۰۹۱۲۲۲۲۲۲۲۲", "ژلیش", "بیضی", "", "", "", false)
+
+            vm.openNewAppointmentSheet(clientA, initialDayOffset = 7)
+            vm.saveAppointment(
+                clientId = clientA,
+                dayOffset = 7,
+                timeSlot = "۱۶:۱۵",
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "ترمیم لمینت",
+                estimatedPrice = 700_000L,
+                depositAmount = 200_000L,
+                depositMethod = PaymentMethod.CARD_TRANSFER,
+                note = "نوبت هفتهٔ بعد"
+            )
+            advanceUntilIdle()
+            assertEquals(StudioSheet.None, vm.activeSheet.value)
+            assertEquals(1, repo.allAppointments.first().size)
+            assertEquals(1, repo.paymentsWithClients.first().size)
+            val apptAId = repo.allAppointments.first().first().id
+            assertEquals("16:15", repo.allAppointments.first().first().timeSlot)
+            assertEquals(PersianFormatters.offsetDateKey(7), repo.allAppointments.first().first().dateKey)
+
+            // Reschedule in-place to +9 at 18:45 -> MUST keep same ID and strictly 1 deposit payment
+            vm.openManageAppointmentSheet(apptAId)
+            vm.rescheduleAppointment(
+                appointmentId = apptAId,
+                newDayOffset = 9,
+                newTimeSlot = "۱۸:۴۵",
+                newNote = "جابه‌جا شده با هماهنگی مشتری"
+            )
+            advanceUntilIdle()
+            assertEquals(StudioSheet.None, vm.activeSheet.value)
+            assertEquals(1, repo.allAppointments.first().size)
+            assertEquals(1, repo.paymentsWithClients.first().size)
+            val rescheduled = dao.getAppointmentById(apptAId)!!
+            assertEquals(PersianFormatters.offsetDateKey(9), rescheduled.dateKey)
+            assertEquals("18:45", rescheduled.timeSlot)
+            assertEquals(200_000L, rescheduled.depositAmount)
+
+            // 3. Conflict detection rejects overlapping time when allowTimeConflict = false, permits when true
+            vm.openNewAppointmentSheet(clientB, initialDayOffset = 9)
+            vm.saveAppointment(
+                clientId = clientB,
+                dayOffset = 9,
+                timeSlot = "18:45",
+                serviceCategory = ServiceCategory.LASH,
+                serviceTitle = "اکستنشن اسپایکی",
+                estimatedPrice = 850_000L,
+                depositAmount = 250_000L,
+                depositMethod = PaymentMethod.CARD_TRANSFER,
+                note = "",
+                allowTimeConflict = false
+            )
+            advanceUntilIdle()
+            assertTrue(vm.activeSheet.value is StudioSheet.NewAppointment)
+            assertEquals(1, repo.allAppointments.first().size) // Blocked!
+
+            // Explicit confirmation allows booking
+            vm.saveAppointment(
+                clientId = clientB,
+                dayOffset = 9,
+                timeSlot = "18:45",
+                serviceCategory = ServiceCategory.LASH,
+                serviceTitle = "اکستنشن اسپایکی",
+                estimatedPrice = 850_000L,
+                depositAmount = 250_000L,
+                depositMethod = PaymentMethod.CARD_TRANSFER,
+                note = "",
+                allowTimeConflict = true
+            )
+            advanceUntilIdle()
+            assertEquals(StudioSheet.None, vm.activeSheet.value)
+            assertEquals(2, repo.allAppointments.first().size)
+            val apptBId = repo.allAppointments.first().first { it.clientId == clientB }.id
+
+            // 4. Canceling deposit-bearing appointment preserves original deposit payment & surfaces transparently
+            val totalBeforeCancel = repo.paymentsWithClients.first().sumOf { it.payment.amount }
+            assertEquals(450_000L, totalBeforeCancel)
+            vm.openManageAppointmentSheet(apptBId)
+            vm.cancelAppointment(apptBId)
+            advanceUntilIdle()
+
+            assertEquals(StudioSheet.None, vm.activeSheet.value)
+            assertEquals(AppointmentStatus.CANCELED, dao.getAppointmentById(apptBId)!!.status)
+            // Deposit payment MUST remain intact in ledger (never silently deleted or refunded)
+            assertEquals(450_000L, repo.paymentsWithClients.first().sumOf { it.payment.amount })
+            assertEquals(2, repo.paymentsWithClients.first().size)
+            // Removed from open pendingDeposits, surfaced in canceledDeposits
+            assertTrue(repo.pendingDeposits.first().none { it.appointment.id == apptBId })
+            assertTrue(repo.canceledDeposits.first().any { it.appointment.id == apptBId && it.appointment.depositAmount == 250_000L })
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun salonReadiness_multiAppointmentDisambiguation_and_clientSwitchDraftGuard() {
+        val todayKey = PersianFormatters.todayDateKey()
+        val appt1 = AppointmentEntity(
+            id = 10L,
+            clientId = 1L,
+            dateKey = todayKey,
+            jalaliDateLabel = "امروز",
+            timeSlot = "10:00",
+            serviceCategory = ServiceCategory.NAIL,
+            serviceTitle = "ترمیم لمینت",
+            estimatedPrice = 600_000L,
+            depositAmount = 100_000L,
+            status = AppointmentStatus.SCHEDULED
+        )
+        val appt2 = appt1.copy(id = 11L, timeSlot = "17:00", depositAmount = 200_000L)
+        val all = listOf(appt1, appt2)
+
+        assertEquals(2, findOpenAppointmentsForFreshVisit(all, 1L, ServiceCategory.NAIL, todayKey).size)
+        // With 2 open same-service appointments today, resolver MUST NOT guess either one
+        assertNull(
+            resolveActiveAppointmentForFreshVisit(
+                linkedAppointment = null,
+                allAppointments = all,
+                selectedClientId = 1L,
+                serviceCategory = ServiceCategory.NAIL,
+                todayKey = todayKey
+            )
+        )
+        // Explicit user selection binds strictly the chosen appointment
+        assertEquals(
+            11L,
+            resolveActiveAppointmentForFreshVisit(
+                linkedAppointment = null,
+                allAppointments = all,
+                selectedClientId = 1L,
+                serviceCategory = ServiceCategory.NAIL,
+                todayKey = todayKey,
+                explicitSelectedAppointmentId = 11L
+            )?.id
+        )
+        // Explicit walk-in keeps appointment unbound
+        assertNull(
+            resolveActiveAppointmentForFreshVisit(
+                linkedAppointment = null,
+                allAppointments = all,
+                selectedClientId = 1L,
+                serviceCategory = ServiceCategory.NAIL,
+                todayKey = todayKey,
+                explicitWalkIn = true
+            )
+        )
+
+        // Client-switch draft guard accurately detects dirty vs pristine form state
+        assertFalse(
+            hasFreshVisitDraft(
+                privatePhotoPath = null,
+                generalNote = "",
+                totalPriceInput = "",
+                paidTodayInput = "",
+                paymentNote = "",
+                carriedKeys = emptySet(),
+                nailShape = "",
+                nailBaseMaterial = "",
+                nailDesignCode = "",
+                hairColorFormula = "",
+                hairOxidantRatio = "",
+                hairProcessingMinutes = "",
+                hairCareNote = "",
+                lashEyeMap = "",
+                lashStyleTechnique = "",
+                lashCurlThickness = "",
+                lashAdhesiveNote = "",
+                specialtyPrimarySpec = "",
+                specialtySecondarySpec = "",
+                specialtyCareNote = "",
+                nextRefillJalaliLabel = "",
+                serviceTitle = ServiceCatalog.defaultTitleFor(ServiceCategory.NAIL),
+                serviceCategory = ServiceCategory.NAIL
+            )
+        )
+        assertTrue(
+            hasFreshVisitDraft(
+                privatePhotoPath = "/files/private_visit_photos/p1.jpg",
+                generalNote = "",
+                totalPriceInput = "",
+                paidTodayInput = "",
+                paymentNote = "",
+                carriedKeys = emptySet(),
+                nailShape = "",
+                nailBaseMaterial = "",
+                nailDesignCode = "",
+                hairColorFormula = "",
+                hairOxidantRatio = "",
+                hairProcessingMinutes = "",
+                hairCareNote = "",
+                lashEyeMap = "",
+                lashStyleTechnique = "",
+                lashCurlThickness = "",
+                lashAdhesiveNote = "",
+                specialtyPrimarySpec = "",
+                specialtySecondarySpec = "",
+                specialtyCareNote = "",
+                nextRefillJalaliLabel = "",
+                serviceTitle = ServiceCatalog.defaultTitleFor(ServiceCategory.NAIL),
+                serviceCategory = ServiceCategory.NAIL
+            )
+        )
+    }
+
     /**
      * Faithful in-memory Room DAO backing the real default transaction methods on RozetDao.
      */
@@ -1500,6 +1744,33 @@ class RozetJourneyUnitTest {
                 if (it.id == appointmentId) it.copy(status = status) else it
             }
         }
+
+        override suspend fun rescheduleAppointment(
+            appointmentId: Long,
+            dateKey: String,
+            jalaliDateLabel: String,
+            timeSlot: String,
+            note: String
+        ) {
+            appointmentsFlow.value = appointmentsFlow.value.map {
+                if (it.id == appointmentId && it.linkedVisitId == null) {
+                    it.copy(
+                        dateKey = dateKey,
+                        jalaliDateLabel = jalaliDateLabel,
+                        timeSlot = timeSlot,
+                        note = note
+                    )
+                } else it
+            }
+        }
+
+        override suspend fun getActiveAppointmentsAtSlot(dateKey: String, timeSlot: String): List<AppointmentEntity> =
+            appointmentsFlow.value.filter {
+                it.dateKey == dateKey &&
+                    it.timeSlot == timeSlot &&
+                    it.status != AppointmentStatus.CANCELED &&
+                    it.status != AppointmentStatus.COMPLETED
+            }
 
         override suspend fun insertVisit(visit: VisitEntity): Long {
             if (failNextInsertVisit) {

@@ -57,12 +57,16 @@ import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.South
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,6 +77,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -107,6 +112,7 @@ import com.example.ui.components.BrowTechnicalSection
 import com.example.ui.components.LashExtensionTechnicalSection
 import com.example.ui.components.MakeupTechnicalSection
 import com.example.ui.components.NailWorkPhoto
+import com.example.ui.components.SearchableClientPickerField
 import com.example.ui.components.SkincareTechnicalSection
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
@@ -136,6 +142,7 @@ import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 import com.example.util.PrivatePhotoStorage
+import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -157,12 +164,30 @@ internal fun resolveInitialServiceCategory(
     }
 }
 
+internal fun findOpenAppointmentsForFreshVisit(
+    allAppointments: List<AppointmentEntity>,
+    selectedClientId: Long?,
+    serviceCategory: String,
+    todayKey: String
+): List<AppointmentEntity> {
+    if (selectedClientId == null) return emptyList()
+    return allAppointments.filter {
+        it.clientId == selectedClientId &&
+            it.dateKey == todayKey &&
+            it.serviceCategory == serviceCategory &&
+            it.linkedVisitId == null &&
+            (it.status == AppointmentStatus.IN_PROGRESS || it.status == AppointmentStatus.SCHEDULED)
+    }
+}
+
 internal fun resolveActiveAppointmentForFreshVisit(
     linkedAppointment: AppointmentEntity?,
     allAppointments: List<AppointmentEntity>,
     selectedClientId: Long?,
     serviceCategory: String,
-    todayKey: String
+    todayKey: String,
+    explicitSelectedAppointmentId: Long? = null,
+    explicitWalkIn: Boolean = false
 ): AppointmentEntity? {
     if (linkedAppointment != null) {
         val fresh = allAppointments.firstOrNull { it.id == linkedAppointment.id } ?: linkedAppointment
@@ -178,14 +203,68 @@ internal fun resolveActiveAppointmentForFreshVisit(
             null
         }
     }
-    if (selectedClientId == null) return null
-    return allAppointments.firstOrNull {
-        it.clientId == selectedClientId &&
-            it.dateKey == todayKey &&
-            it.serviceCategory == serviceCategory &&
-            it.linkedVisitId == null &&
-            (it.status == AppointmentStatus.IN_PROGRESS || it.status == AppointmentStatus.SCHEDULED)
+    if (selectedClientId == null || explicitWalkIn) return null
+    val candidates = findOpenAppointmentsForFreshVisit(
+        allAppointments = allAppointments,
+        selectedClientId = selectedClientId,
+        serviceCategory = serviceCategory,
+        todayKey = todayKey
+    )
+    if (explicitSelectedAppointmentId != null) {
+        return candidates.firstOrNull { it.id == explicitSelectedAppointmentId }
     }
+    // Never silently guess if the client has multiple open same-service appointments today.
+    return if (candidates.size == 1) candidates.first() else null
+}
+
+internal fun hasFreshVisitDraft(
+    privatePhotoPath: String?,
+    generalNote: String,
+    totalPriceInput: String,
+    paidTodayInput: String,
+    paymentNote: String,
+    carriedKeys: Set<String>,
+    nailShape: String,
+    nailBaseMaterial: String,
+    nailDesignCode: String,
+    hairColorFormula: String,
+    hairOxidantRatio: String,
+    hairProcessingMinutes: String,
+    hairCareNote: String,
+    lashEyeMap: String,
+    lashStyleTechnique: String,
+    lashCurlThickness: String,
+    lashAdhesiveNote: String,
+    specialtyPrimarySpec: String,
+    specialtySecondarySpec: String,
+    specialtyCareNote: String,
+    nextRefillJalaliLabel: String,
+    serviceTitle: String,
+    serviceCategory: String
+): Boolean {
+    val defaultTitle = ServiceCatalog.defaultTitleFor(serviceCategory)
+    return !privatePhotoPath.isNullOrBlank() ||
+        generalNote.isNotBlank() ||
+        totalPriceInput.isNotBlank() ||
+        paidTodayInput.isNotBlank() ||
+        paymentNote.isNotBlank() ||
+        carriedKeys.isNotEmpty() ||
+        nailShape.isNotBlank() ||
+        nailBaseMaterial.isNotBlank() ||
+        nailDesignCode.isNotBlank() ||
+        hairColorFormula.isNotBlank() ||
+        hairOxidantRatio.isNotBlank() ||
+        hairProcessingMinutes.isNotBlank() ||
+        hairCareNote.isNotBlank() ||
+        lashEyeMap.isNotBlank() ||
+        lashStyleTechnique.isNotBlank() ||
+        lashCurlThickness.isNotBlank() ||
+        lashAdhesiveNote.isNotBlank() ||
+        specialtyPrimarySpec.isNotBlank() ||
+        specialtySecondarySpec.isNotBlank() ||
+        specialtyCareNote.isNotBlank() ||
+        nextRefillJalaliLabel.isNotBlank() ||
+        (serviceTitle.isNotBlank() && serviceTitle != defaultTitle)
 }
 
 /**
@@ -224,14 +303,26 @@ fun FreshVisitStudioCanvas(
     val todayKey = remember { PersianFormatters.todayDateKey() }
     val todayJalaliFull = remember { PersianFormatters.jalaliTodayFull() }
 
+    // NEVER auto-select the first client when opened from the general quick-menu form.
+    // Only preselect when opened from a specific client profile or booked appointment.
     var selectedClientId by rememberSaveable(workspace.submissionKey) {
-        mutableStateOf(workspace.initialClientId ?: clients.firstOrNull()?.id)
+        mutableStateOf(workspace.initialClientId)
     }
+    var activeSubmissionKey by rememberSaveable(workspace.submissionKey) {
+        mutableStateOf(workspace.submissionKey)
+    }
+    var manualAppointmentSelectionId by rememberSaveable(workspace.submissionKey) {
+        mutableStateOf<Long?>(null)
+    }
+    var explicitWalkIn by rememberSaveable(workspace.submissionKey) {
+        mutableStateOf(false)
+    }
+    var pendingSwitchClient by remember { mutableStateOf<ClientEntity?>(null) }
+
     LaunchedEffect(clients, workspace.initialClientId) {
         val currentId = selectedClientId
-        if (currentId == null || clients.none { it.id == currentId }) {
+        if (currentId != null && clients.none { it.id == currentId }) {
             selectedClientId = workspace.initialClientId?.takeIf { id -> clients.any { it.id == id } }
-                ?: clients.firstOrNull()?.id
         }
     }
     val activeServices = remember(enabledServices) {
@@ -252,15 +343,35 @@ fun FreshVisitStudioCanvas(
         clients.firstOrNull { it.id == selectedClientId }
     }
 
+    val openAppointmentCandidates = remember(lockedAppointment, allAppointments, selectedClientId, serviceCategory, todayKey) {
+        if (lockedAppointment != null) emptyList()
+        else findOpenAppointmentsForFreshVisit(
+            allAppointments = allAppointments,
+            selectedClientId = selectedClientId,
+            serviceCategory = serviceCategory,
+            todayKey = todayKey
+        )
+    }
+
     // Resolve active appointment strictly: when opened from a specific appointment, stay pinned to THAT id
-    // and NEVER silently hijack a different same-day appointment of the same client.
-    val activeAppointment = remember(lockedAppointment, allAppointments, selectedClientId, serviceCategory, todayKey) {
+    // and NEVER silently hijack or guess among multiple same-day appointments of the same client.
+    val activeAppointment = remember(
+        lockedAppointment,
+        allAppointments,
+        selectedClientId,
+        serviceCategory,
+        todayKey,
+        manualAppointmentSelectionId,
+        explicitWalkIn
+    ) {
         resolveActiveAppointmentForFreshVisit(
             linkedAppointment = lockedAppointment,
             allAppointments = allAppointments,
             selectedClientId = selectedClientId,
             serviceCategory = serviceCategory,
-            todayKey = todayKey
+            todayKey = todayKey,
+            explicitSelectedAppointmentId = manualAppointmentSelectionId,
+            explicitWalkIn = explicitWalkIn
         )
     }
 
@@ -347,10 +458,15 @@ fun FreshVisitStudioCanvas(
     var paymentMethod by rememberSaveable(workspace.submissionKey) { mutableStateOf(PaymentMethod.CARD_POS) }
     var paymentNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
 
-    val parsedTotal = remember(totalPriceInput) { PersianFormatters.parseTomanInput(totalPriceInput) }
-    val parsedPaidToday = remember(paidTodayInput) { PersianFormatters.parseTomanInput(paidTodayInput) }
+    val parsedTotalStrict = remember(totalPriceInput) { PersianFormatters.parseStrictTomanOrNull(totalPriceInput) }
+    val parsedPaidStrict = remember(paidTodayInput) { PersianFormatters.parseStrictTomanOrNull(paidTodayInput) }
+    val isTotalInvalid = totalPriceInput.isNotBlank() && parsedTotalStrict == null
+    val isPaidInvalid = paidTodayInput.isNotBlank() && parsedPaidStrict == null
+    val parsedTotal = parsedTotalStrict ?: 0L
+    val parsedPaidToday = parsedPaidStrict ?: 0L
     val remainingAfterDeposit = (parsedTotal - unappliedDeposit).coerceAtLeast(0L)
     val finalRemaining = (parsedTotal - unappliedDeposit - parsedPaidToday).coerceAtLeast(0L)
+    val isOverpayingToday = parsedTotal > 0L && parsedPaidToday > remainingAfterDeposit
 
     // Zero-permission Android Photo Picker -> persist immediately into app-private filesDir
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -378,11 +494,70 @@ fun FreshVisitStudioCanvas(
         if (newCategory == serviceCategory) return
         serviceCategory = newCategory
         carriedKeys = emptySet()
+        manualAppointmentSelectionId = null
+        explicitWalkIn = false
         // Update default title gently only if user hasn't customized beyond known defaults/presets
         if (serviceTitle.isBlank() || serviceTitle in allPresetTitles) {
             serviceTitle = ServiceCatalog.defaultTitleFor(newCategory)
         }
     }
+
+    fun applyClientSwitch(newClient: ClientEntity) {
+        selectedClientId = newClient.id
+        carriedKeys = emptySet()
+        manualAppointmentSelectionId = null
+        explicitWalkIn = false
+        nailShape = ""
+        nailBaseMaterial = ""
+        nailDesignCode = ""
+        hairColorFormula = ""
+        hairOxidantRatio = ""
+        hairProcessingMinutes = ""
+        hairCareNote = ""
+        lashEyeMap = ""
+        lashStyleTechnique = ""
+        lashCurlThickness = ""
+        lashAdhesiveNote = ""
+        specialtyPrimarySpec = ""
+        specialtySecondarySpec = ""
+        specialtyCareNote = ""
+        nextRefillJalaliLabel = ""
+        nextRefillDateKey = ""
+        generalNote = ""
+        privatePhotoPath = null
+        photoErrorMessage = null
+        totalPriceInput = ""
+        paidTodayInput = ""
+        paymentNote = ""
+        serviceTitle = ServiceCatalog.defaultTitleFor(serviceCategory)
+        activeSubmissionKey = UUID.randomUUID().toString()
+    }
+
+    val hasDraft = hasFreshVisitDraft(
+        privatePhotoPath = privatePhotoPath,
+        generalNote = generalNote,
+        totalPriceInput = totalPriceInput,
+        paidTodayInput = paidTodayInput,
+        paymentNote = paymentNote,
+        carriedKeys = carriedKeys,
+        nailShape = nailShape,
+        nailBaseMaterial = nailBaseMaterial,
+        nailDesignCode = nailDesignCode,
+        hairColorFormula = hairColorFormula,
+        hairOxidantRatio = hairOxidantRatio,
+        hairProcessingMinutes = hairProcessingMinutes,
+        hairCareNote = hairCareNote,
+        lashEyeMap = lashEyeMap,
+        lashStyleTechnique = lashStyleTechnique,
+        lashCurlThickness = lashCurlThickness,
+        lashAdhesiveNote = lashAdhesiveNote,
+        specialtyPrimarySpec = specialtyPrimarySpec,
+        specialtySecondarySpec = specialtySecondarySpec,
+        specialtyCareNote = specialtyCareNote,
+        nextRefillJalaliLabel = nextRefillJalaliLabel,
+        serviceTitle = serviceTitle,
+        serviceCategory = serviceCategory
+    )
 
     fun toggleCarryDetail(key: String, ref: VisitEntity) {
         val next = carriedKeys.toMutableSet()
@@ -443,10 +618,18 @@ fun FreshVisitStudioCanvas(
         carriedKeys = keys
     }
 
+    val needsAppointmentDisambiguation = lockedAppointment == null &&
+        openAppointmentCandidates.size > 1 &&
+        manualAppointmentSelectionId == null &&
+        !explicitWalkIn
+
     val canSubmit = !isSubmitting &&
         !isSavingPhoto &&
         selectedClientId != null &&
         serviceTitle.isNotBlank() &&
+        !isTotalInvalid &&
+        !isPaidInvalid &&
+        !needsAppointmentDisambiguation &&
         parsedTotal > 0L
 
     val canopyPalette = LocalMojoliPalette.current
@@ -463,6 +646,8 @@ fun FreshVisitStudioCanvas(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
         ) {
             // Top Velvet Studio Bar
             Row(
@@ -513,34 +698,28 @@ fun FreshVisitStudioCanvas(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
             ) {
-                // Client selector (shown when user opened from quick menu without a locked client)
+                // Searchable compact client selector (shown when opened from quick menu without a locked client)
                 if (workspace.initialClientId == null) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp)
                     ) {
-                        items(clients, key = { it.id }) { client ->
-                            val isSelected = client.id == selectedClientId
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable {
-                                        selectedClientId = client.id
-                                        carriedKeys = emptySet()
-                                    }
-                                    .testTag("fresh_client_chip_${client.id}"),
-                                shape = RoundedCornerShape(50),
-                                color = if (isSelected) RosePetalContainer else Color.White.copy(alpha = 0.12f)
-                            ) {
-                                Text(
-                                    text = client.fullName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isSelected) OnRosePetal else Color.White,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
+                        SearchableClientPickerField(
+                            clients = clients,
+                            selectedClient = selectedClient,
+                            onSelectClient = { chosen ->
+                                if (chosen.id == selectedClientId) return@SearchableClientPickerField
+                                if (selectedClientId != null && hasDraft) {
+                                    pendingSwitchClient = chosen
+                                } else {
+                                    applyClientSwitch(chosen)
+                                }
+                            },
+                            darkSurface = true,
+                            placeholder = "انتخاب مشتری برای ثبت جلسه...",
+                            fieldTestTag = "fresh_client_picker_trigger"
+                        )
                     }
                 }
 
@@ -763,20 +942,25 @@ fun FreshVisitStudioCanvas(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = selectedClient?.fullName ?: "انتخاب مشتری",
+                                        text = selectedClient?.fullName ?: "مشتری انتخاب نشده است",
                                         style = MaterialTheme.typography.titleLarge,
-                                        color = EspressoPlumInk
+                                        color = if (selectedClient != null) EspressoPlumInk else CoralAlert
                                     )
                                     Text(
-                                        text = if (activeAppointment != null) {
-                                            "متصل به نوبت ساعت ${PersianFormatters.toPersianDigits(activeAppointment.timeSlot)}"
-                                        } else {
-                                            "مراجعهٔ آزاد (بدون نوبت قبلی)"
+                                        text = when {
+                                            selectedClient == null -> "ابتدا از بخش بالا مشتری را جستجو و انتخاب کنید"
+                                            activeAppointment != null -> "متصل به نوبت ساعت ${PersianFormatters.toPersianDigits(activeAppointment.timeSlot)}"
+                                            needsAppointmentDisambiguation -> "این مشتری چند نوبت باز دارد؛ نوبت مربوطه را انتخاب کنید"
+                                            else -> "مراجعهٔ آزاد (بدون نوبت قبلی)"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (activeAppointment != null) VelvetMulberry else MauveTaupeText
+                                        color = when {
+                                            selectedClient == null || needsAppointmentDisambiguation -> CoralAlert
+                                            activeAppointment != null -> VelvetMulberry
+                                            else -> MauveTaupeText
+                                        }
                                     )
                                 }
                                 StatusPill(
@@ -785,6 +969,106 @@ fun FreshVisitStudioCanvas(
                                     contentColor = SageGreen,
                                     icon = Icons.Rounded.History
                                 )
+                            }
+
+                            // Explicit multi-appointment disambiguation (never guess which open appointment to complete!)
+                            if (lockedAppointment == null && openAppointmentCandidates.size > 1) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("fresh_ambiguous_appointments_card"),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = ChampagneGoldContainer.copy(alpha = 0.72f),
+                                    border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.45f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.WarningAmber,
+                                                contentDescription = null,
+                                                tint = OnChampagneGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = "کدام نوبت باز امروز را تکمیل می‌کنید؟",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = EspressoPlumInk,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        openAppointmentCandidates.forEach { candidate ->
+                                            val isChosen = !explicitWalkIn && manualAppointmentSelectionId == candidate.id
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clickable {
+                                                        explicitWalkIn = false
+                                                        manualAppointmentSelectionId = candidate.id
+                                                        if (serviceTitle.isBlank() || serviceTitle in allPresetTitles) {
+                                                            serviceTitle = candidate.serviceTitle
+                                                        }
+                                                    }
+                                                    .testTag("fresh_choose_appt_${candidate.id}"),
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = if (isChosen) RosePetalContainer else IvoryCard,
+                                                border = BorderStroke(
+                                                    width = if (isChosen) 1.4.dp else 1.dp,
+                                                    color = if (isChosen) VelvetMulberry else RoseSandBorder
+                                                )
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = "ساعت ${PersianFormatters.toPersianDigits(candidate.timeSlot)} • ${candidate.serviceTitle}",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = EspressoPlumInk,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        if (candidate.depositAmount > 0L && candidate.depositAppliedVisitId == null) {
+                                                            Text(
+                                                                text = "بیعانه: ${PersianFormatters.formatToman(candidate.depositAmount)}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = OnChampagneGold
+                                                            )
+                                                        }
+                                                    }
+                                                    if (isChosen) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = "انتخاب شده",
+                                                            tint = VelvetMulberry,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        StudioFilterChip(
+                                            label = "مراجعهٔ آزاد (هیچ‌کدام از این نوبت‌ها)",
+                                            selected = explicitWalkIn,
+                                            onClick = {
+                                                explicitWalkIn = true
+                                                manualAppointmentSelectionId = null
+                                            },
+                                            modifier = Modifier.testTag("fresh_choose_walkin")
+                                        )
+                                    }
+                                }
                             }
 
                             // Service Title + Quick Suggestions
@@ -1000,15 +1284,19 @@ fun FreshVisitStudioCanvas(
                                         onValueChange = { totalPriceInput = it },
                                         label = { Text("مبلغ کل خدمت امروز (تومان)") },
                                         placeholder = { Text("مبلغ را وارد کنید...") },
+                                        isError = isTotalInvalid,
                                         supportingText = {
-                                            if (parsedTotal > 0L) {
-                                                Text(
+                                            when {
+                                                isTotalInvalid -> Text(
+                                                    text = "فقط عدد معتبر وارد کنید (ارقام فارسی یا انگلیسی)",
+                                                    color = CoralAlert
+                                                )
+                                                parsedTotal > 0L -> Text(
                                                     text = PersianFormatters.formatToman(parsedTotal),
                                                     color = VelvetMulberry,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
-                                            } else {
-                                                Text("مبلغ به‌صورت خودکار پر نمی‌شود")
+                                                else -> Text("مبلغ به‌صورت خودکار پر نمی‌شود")
                                             }
                                         },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -1025,15 +1313,27 @@ fun FreshVisitStudioCanvas(
                                         onValueChange = { paidTodayInput = it },
                                         label = { Text("مبلغ پرداختی امروز (تومان)") },
                                         placeholder = { Text("خالی = بدون پرداخت امروز") },
+                                        isError = isPaidInvalid,
                                         supportingText = {
-                                            Text(
-                                                text = if (parsedPaidToday > 0L) {
-                                                    "دریافتی امروز: ${PersianFormatters.formatToman(parsedPaidToday)}"
-                                                } else {
-                                                    "پرداخت کامل پیش‌فرض نیست؛ در صورت دریافت، مبلغ را بزنید"
-                                                },
-                                                color = MauveTaupeText
-                                            )
+                                            when {
+                                                isPaidInvalid -> Text(
+                                                    text = "مبلغ پرداختی نامعتبر است؛ فقط عدد وارد کنید",
+                                                    color = CoralAlert
+                                                )
+                                                isOverpayingToday -> Text(
+                                                    text = "توجه: بیشتر از ماندهٔ قابل پرداخت (${PersianFormatters.formatToman(remainingAfterDeposit)}) است",
+                                                    color = CoralAlert,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                parsedPaidToday > 0L -> Text(
+                                                    text = "دریافتی امروز: ${PersianFormatters.formatToman(parsedPaidToday)}",
+                                                    color = MauveTaupeText
+                                                )
+                                                else -> Text(
+                                                    text = "پرداخت کامل پیش‌فرض نیست؛ در صورت دریافت، مبلغ را بزنید",
+                                                    color = MauveTaupeText
+                                                )
+                                            }
                                         },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         singleLine = true,
@@ -1145,125 +1445,170 @@ fun FreshVisitStudioCanvas(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(84.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    }
+                }
+
+            // Keyboard-safe Non-Overlapping Sticky Bottom Submit Bar (sits cleanly inside Column above IME)
+            with(animatedVisibilityScope) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateEnterExit(
+                            enter = if (reduceMotion) fadeIn(tween(100)) else slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                initialOffsetY = { it / 2 }
+                            ) + fadeIn(tween(200, delayMillis = 40)),
+                            exit = if (reduceMotion) fadeOut(tween(80)) else slideOutVertically(
+                                animationSpec = tween(160),
+                                targetOffsetY = { it / 2 }
+                            ) + fadeOut(tween(120))
+                        ),
+                    color = SilkPorcelain,
+                    shadowElevation = 8.dp
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val clientId = selectedClientId ?: return@Button
+                                onSubmit(
+                                    FreshVisitSubmission(
+                                        submissionKey = activeSubmissionKey,
+                                        clientId = clientId,
+                                        appointmentId = activeAppointment?.id,
+                                        serviceCategory = serviceCategory,
+                                        serviceTitle = serviceTitle,
+                                        generalNote = generalNote,
+                                        nailShape = nailShape,
+                                        nailBaseMaterial = nailBaseMaterial,
+                                        nailDesignCode = nailDesignCode,
+                                        hairColorFormula = hairColorFormula,
+                                        hairOxidantRatio = hairOxidantRatio,
+                                        hairProcessingMinutes = hairProcessingMinutes,
+                                        hairCareNote = hairCareNote,
+                                        lashEyeMap = lashEyeMap,
+                                        lashStyleTechnique = lashStyleTechnique,
+                                        lashCurlThickness = lashCurlThickness,
+                                        lashAdhesiveNote = lashAdhesiveNote,
+                                        specialtyPrimarySpec = specialtyPrimarySpec,
+                                        specialtySecondarySpec = specialtySecondarySpec,
+                                        specialtyCareNote = specialtyCareNote,
+                                        nextRefillJalaliLabel = nextRefillJalaliLabel,
+                                        nextRefillDateKey = nextRefillDateKey,
+                                        photoRef = privatePhotoPath,
+                                        totalPrice = parsedTotal,
+                                        paidToday = parsedPaidToday,
+                                        paymentMethod = paymentMethod,
+                                        paymentNote = paymentNote
+                                    )
+                                )
+                            },
+                            enabled = canSubmit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .shadow(
+                                    elevation = if (canSubmit) 10.dp else 0.dp,
+                                    shape = RoundedCornerShape(18.dp),
+                                    ambientColor = VelvetMulberry.copy(alpha = 0.32f),
+                                    spotColor = VelvetMulberry.copy(alpha = 0.42f)
+                                )
+                                .testTag("fresh_visit_submit_button"),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = VelvetMulberry,
+                                contentColor = Color.White,
+                                disabledContainerColor = RoseSandBorder,
+                                disabledContentColor = MauveTaupeText
+                            )
+                        ) {
+                            if (isSubmitting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "در حال ثبت...",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Verified,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = when {
+                                        selectedClient == null -> "ابتدا مشتری را انتخاب کنید"
+                                        needsAppointmentDisambiguation -> "ابتدا نوبت مربوطه را انتخاب کنید"
+                                        else -> "ثبت مراجعهٔ تازه"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
             }
-
-        // One-Handed Sticky Bottom Submit Bar with Double-Tap Idempotency Guard & Bidirectional Motion
-        val palette = LocalMojoliPalette.current
-        val submitBarScrim = remember(palette) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color.Transparent,
-                    palette.background.copy(alpha = 0.94f),
-                    palette.background
-                )
-            )
         }
-        with(animatedVisibilityScope) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .animateEnterExit(
-                        enter = if (reduceMotion) fadeIn(tween(100)) else slideInVertically(
-                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
-                            initialOffsetY = { it / 2 }
-                        ) + fadeIn(tween(200, delayMillis = 40)),
-                        exit = if (reduceMotion) fadeOut(tween(80)) else slideOutVertically(
-                            animationSpec = tween(160),
-                            targetOffsetY = { it / 2 }
-                        ) + fadeOut(tween(120))
-                    )
-                    .background(submitBarScrim)
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-            ) {
-            Button(
-                onClick = {
-                    val clientId = selectedClientId ?: return@Button
-                    onSubmit(
-                        FreshVisitSubmission(
-                            submissionKey = workspace.submissionKey,
-                            clientId = clientId,
-                            appointmentId = activeAppointment?.id,
-                            serviceCategory = serviceCategory,
-                            serviceTitle = serviceTitle,
-                            generalNote = generalNote,
-                            nailShape = nailShape,
-                            nailBaseMaterial = nailBaseMaterial,
-                            nailDesignCode = nailDesignCode,
-                            hairColorFormula = hairColorFormula,
-                            hairOxidantRatio = hairOxidantRatio,
-                            hairProcessingMinutes = hairProcessingMinutes,
-                            hairCareNote = hairCareNote,
-                            lashEyeMap = lashEyeMap,
-                            lashStyleTechnique = lashStyleTechnique,
-                            lashCurlThickness = lashCurlThickness,
-                            lashAdhesiveNote = lashAdhesiveNote,
-                            specialtyPrimarySpec = specialtyPrimarySpec,
-                            specialtySecondarySpec = specialtySecondarySpec,
-                            specialtyCareNote = specialtyCareNote,
-                            nextRefillJalaliLabel = nextRefillJalaliLabel,
-                            nextRefillDateKey = nextRefillDateKey,
-                            photoRef = privatePhotoPath,
-                            totalPrice = parsedTotal,
-                            paidToday = parsedPaidToday,
-                            paymentMethod = paymentMethod,
-                            paymentNote = paymentNote
-                        )
-                    )
-                },
-                enabled = canSubmit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .shadow(
-                        elevation = if (canSubmit) 12.dp else 0.dp,
-                        shape = RoundedCornerShape(20.dp),
-                        ambientColor = VelvetMulberry.copy(alpha = 0.35f),
-                        spotColor = VelvetMulberry.copy(alpha = 0.45f)
-                    )
-                    .testTag("fresh_visit_submit_button"),
-                shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = VelvetMulberry,
-                    contentColor = Color.White,
-                    disabledContainerColor = RoseSandBorder,
-                    disabledContentColor = MauveTaupeText
+    }
+
+    // Explicit permission dialog before discarding draft fields on client switch
+    val targetClient = pendingSwitchClient
+    if (targetClient != null) {
+        AlertDialog(
+            onDismissRequest = { pendingSwitchClient = null },
+            containerColor = SilkPorcelain,
+            title = {
+                Text(
+                    text = "تغییر مشتری و پاک‌شدن فرم؟",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = EspressoPlumInk,
+                    fontWeight = FontWeight.Bold
                 )
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.2.dp,
-                        color = Color.White
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "در حال ثبت...",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Verified,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "ثبت مراجعهٔ تازه",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+            },
+            text = {
+                Text(
+                    text = "برای جلوگیری از جابه‌جایی اشتباه اطلاعات، با تغییر مشتری به «${targetClient.fullName}» تمام موارد واردشدهٔ این برگه (عکس، یادداشت، فرمول، مبلغ و اتصال نوبت) پاک می‌شوند. ادامه می‌دهید؟",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MauveTaupeText
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingSwitchClient = null
+                        applyClientSwitch(targetClient)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CoralAlert,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.testTag("confirm_client_switch_discard")
+                ) {
+                    Text("پاک کن و تغییر بده", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingSwitchClient = null },
+                    modifier = Modifier.testTag("cancel_client_switch_discard")
+                ) {
+                    Text("انصراف", color = EspressoPlumInk)
                 }
             }
-            }
-        }
+        )
     }
 }
 

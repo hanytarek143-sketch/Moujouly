@@ -39,7 +39,8 @@ import java.util.UUID
 enum class ScheduleFilter(val label: String) {
     ALL("همه"),
     UPCOMING("در انتظار"),
-    COMPLETED("انجام شده")
+    COMPLETED("انجام شده"),
+    CANCELED("لغو شده")
 }
 
 enum class ClientFilter(val label: String) {
@@ -84,7 +85,11 @@ sealed interface AppStage {
 
 sealed interface StudioSheet {
     data object None : StudioSheet
-    data class NewAppointment(val preselectedClientId: Long? = null) : StudioSheet
+    data class NewAppointment(
+        val preselectedClientId: Long? = null,
+        val initialDayOffset: Int = 0
+    ) : StudioSheet
+    data class ManageAppointment(val appointmentId: Long) : StudioSheet
     data object NewClient : StudioSheet
 }
 
@@ -115,6 +120,9 @@ class RozetViewModel(
 
     private val _isThemeSheetOpen = MutableStateFlow(false)
     val isThemeSheetOpen: StateFlow<Boolean> = _isThemeSheetOpen.asStateFlow()
+
+    private val _isSettingsSheetOpen = MutableStateFlow(false)
+    val isSettingsSheetOpen: StateFlow<Boolean> = _isSettingsSheetOpen.asStateFlow()
 
     private var demoDatabase: RozetDatabase? = null
     private val _demoRepository = MutableStateFlow<RozetRepository?>(null)
@@ -214,6 +222,10 @@ class RozetViewModel(
         .flatMapLatest { it.pendingDeposits }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val canceledDeposits: StateFlow<List<PendingDepositItem>> = activeRepositoryFlow
+        .flatMapLatest { it.canceledDeposits }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val paymentsWithClients: StateFlow<List<PaymentWithClient>> = activeRepositoryFlow
         .flatMapLatest { it.paymentsWithClients }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -281,6 +293,7 @@ class RozetViewModel(
             _selectedTab.value = StudioTab.TODAY
             _selectedDayOffset.value = 0
             _isQuickMenuOpen.value = false
+            _isSettingsSheetOpen.value = false
             _demoRepository.value = demoRepo
             _snackbarMessage.value = "حالت دمو فعال شد (جدا از دفتر واقعی شما)"
         }
@@ -296,6 +309,7 @@ class RozetViewModel(
         _appStage.value = AppStage.MainTabs
         _selectedTab.value = StudioTab.TODAY
         _isQuickMenuOpen.value = false
+        _isSettingsSheetOpen.value = false
         _demoRepository.value = null
         existingDb?.close()
         _snackbarMessage.value = "بازگشت به دفتر کار واقعی"
@@ -404,8 +418,18 @@ class RozetViewModel(
         )
     }
 
+    fun openSettingsSheet() {
+        _isQuickMenuOpen.value = false
+        _isSettingsSheetOpen.value = true
+    }
+
+    fun dismissSettingsSheet() {
+        _isSettingsSheetOpen.value = false
+    }
+
     fun openMyServicesSheet() {
         _isQuickMenuOpen.value = false
+        _isSettingsSheetOpen.value = false
         _isMyServicesSheetOpen.value = true
     }
 
@@ -415,6 +439,7 @@ class RozetViewModel(
 
     fun openThemeSheet() {
         _isQuickMenuOpen.value = false
+        _isSettingsSheetOpen.value = false
         _isThemeSheetOpen.value = true
     }
 
@@ -459,9 +484,17 @@ class RozetViewModel(
         }
     }
 
-    fun openNewAppointmentSheet(clientId: Long? = null) {
+    fun openNewAppointmentSheet(clientId: Long? = null, initialDayOffset: Int = _selectedDayOffset.value) {
         _isQuickMenuOpen.value = false
-        _activeSheet.value = StudioSheet.NewAppointment(preselectedClientId = clientId)
+        _activeSheet.value = StudioSheet.NewAppointment(
+            preselectedClientId = clientId,
+            initialDayOffset = initialDayOffset
+        )
+    }
+
+    fun openManageAppointmentSheet(appointmentId: Long) {
+        _isQuickMenuOpen.value = false
+        _activeSheet.value = StudioSheet.ManageAppointment(appointmentId = appointmentId)
     }
 
     fun openNewClientSheet() {
@@ -500,7 +533,12 @@ class RozetViewModel(
     }
 
     fun submitFreshVisit(submission: FreshVisitSubmission) {
-        if (submission.serviceTitle.isBlank() || submission.totalPrice <= 0L) {
+        if (submission.serviceTitle.isBlank() ||
+            submission.totalPrice <= 0L ||
+            submission.totalPrice > PersianFormatters.MAX_VALID_TOMAN ||
+            submission.paidToday < 0L ||
+            submission.paidToday > PersianFormatters.MAX_VALID_TOMAN
+        ) {
             _snackbarMessage.value = "لطفاً عنوان خدمت و مبلغ معتبر را وارد کنید"
             return
         }
@@ -541,10 +579,23 @@ class RozetViewModel(
         estimatedPrice: Long,
         depositAmount: Long,
         depositMethod: String,
-        note: String
+        note: String,
+        allowTimeConflict: Boolean = false
     ) {
+        val normalizedTime = PersianFormatters.normalizeTimeSlotOrNull(timeSlot)
         if (serviceTitle.isBlank()) {
             _snackbarMessage.value = "عنوان خدمت را وارد کنید"
+            return
+        }
+        if (normalizedTime == null) {
+            _snackbarMessage.value = "ساعت نوبت معتبر نیست (مثلاً ۱۴:۳۰)"
+            return
+        }
+        if (estimatedPrice < 0L || depositAmount < 0L ||
+            estimatedPrice > PersianFormatters.MAX_VALID_TOMAN ||
+            depositAmount > PersianFormatters.MAX_VALID_TOMAN
+        ) {
+            _snackbarMessage.value = "مبلغ واردشده معتبر نیست"
             return
         }
         if (_isSavingAppointment.value) return
@@ -555,11 +606,20 @@ class RozetViewModel(
                 val safeDeposit = depositAmount.coerceAtLeast(0L)
                 val dateKey = PersianFormatters.offsetDateKey(dayOffset)
                 val jalali = PersianFormatters.jalaliDateWithYear(dayOffset)
+
+                if (!allowTimeConflict) {
+                    val conflicts = currentRepository().findTimeSlotConflicts(dateKey, normalizedTime)
+                    if (conflicts.isNotEmpty()) {
+                        _snackbarMessage.value = "در این روز و ساعت (${PersianFormatters.toPersianDigits(normalizedTime)}) نوبت فعالی ثبت شده است؛ ساعت دیگری انتخاب کنید یا ثبت هم‌زمان را تأیید کنید"
+                        return@launch
+                    }
+                }
+
                 currentRepository().addAppointment(
                     clientId = clientId,
                     dateKey = dateKey,
                     jalaliDateLabel = jalali,
-                    timeSlot = timeSlot,
+                    timeSlot = normalizedTime,
                     serviceCategory = serviceCategory,
                     serviceTitle = serviceTitle,
                     estimatedPrice = safePrice,
@@ -572,13 +632,84 @@ class RozetViewModel(
                 _snackbarMessage.value = if (safeDeposit > 0L) {
                     "نوبت و بیعانهٔ ${PersianFormatters.formatToman(safeDeposit)} به تاریخ امروز ثبت شد"
                 } else {
-                    "نوبت جدید در برنامه ثبت شد"
+                    "نوبت جدید برای $jalali ثبت شد"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // Keep NewAppointment sheet open so entered values are preserved on error
                 _snackbarMessage.value = "ثبت نوبت انجام نشد؛ اطلاعات فرم حفظ شد، دوباره تلاش کنید"
+            } finally {
+                _isSavingAppointment.value = false
+            }
+        }
+    }
+
+    fun rescheduleAppointment(
+        appointmentId: Long,
+        newDayOffset: Int,
+        newTimeSlot: String,
+        newNote: String,
+        allowTimeConflict: Boolean = false
+    ) {
+        val normalizedTime = PersianFormatters.normalizeTimeSlotOrNull(newTimeSlot)
+        if (normalizedTime == null) {
+            _snackbarMessage.value = "ساعت جدید معتبر نیست (مثلاً ۱۵:۱۵)"
+            return
+        }
+        if (_isSavingAppointment.value) return
+        _isSavingAppointment.value = true
+        viewModelScope.launch {
+            try {
+                val dateKey = PersianFormatters.offsetDateKey(newDayOffset)
+                val jalali = PersianFormatters.jalaliDateWithYear(newDayOffset)
+                if (!allowTimeConflict) {
+                    val conflicts = currentRepository().findTimeSlotConflicts(
+                        dateKey = dateKey,
+                        timeSlot = normalizedTime,
+                        excludeAppointmentId = appointmentId
+                    )
+                    if (conflicts.isNotEmpty()) {
+                        _snackbarMessage.value = "در این زمان نوبت فعال دیگری ثبت است؛ ساعت دیگری بزنید یا تداخل را تأیید کنید"
+                        return@launch
+                    }
+                }
+                currentRepository().rescheduleAppointment(
+                    appointmentId = appointmentId,
+                    newDateKey = dateKey,
+                    newJalaliDateLabel = jalali,
+                    newTimeSlot = normalizedTime,
+                    newNote = newNote
+                )
+                _activeSheet.value = StudioSheet.None
+                _selectedDayOffset.value = newDayOffset
+                _snackbarMessage.value = "موعد نوبت به $jalali ساعت ${PersianFormatters.toPersianDigits(normalizedTime)} تغییر کرد"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "اصلاح موعد نوبت انجام نشد؛ دوباره تلاش کنید"
+            } finally {
+                _isSavingAppointment.value = false
+            }
+        }
+    }
+
+    fun cancelAppointment(appointmentId: Long) {
+        if (_isSavingAppointment.value) return
+        _isSavingAppointment.value = true
+        viewModelScope.launch {
+            try {
+                val unappliedDeposit = currentRepository().cancelAppointment(appointmentId)
+                _activeSheet.value = StudioSheet.None
+                _snackbarMessage.value = if (unappliedDeposit > 0L) {
+                    "نوبت لغو شد؛ بیعانهٔ ${PersianFormatters.formatToman(unappliedDeposit)} بدون حذف در دفتر حساب باقی ماند"
+                } else {
+                    "نوبت لغو شد"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.message ?: "لغو نوبت انجام نشد؛ دوباره تلاش کنید"
             } finally {
                 _isSavingAppointment.value = false
             }
