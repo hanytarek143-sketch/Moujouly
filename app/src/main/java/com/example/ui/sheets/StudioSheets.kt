@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,13 +36,15 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,6 +55,8 @@ import com.example.data.local.ServiceCategory
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
+import com.example.ui.theme.CoralAlert
+import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
 import com.example.ui.theme.MauveTaupeText
@@ -81,6 +88,7 @@ private val timeSlotPresets = listOf("09:30", "11:00", "12:30", "14:00", "15:30"
 fun NewAppointmentBottomSheet(
     clients: List<ClientEntity>,
     preselectedClientId: Long?,
+    isSaving: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (
         clientId: Long,
@@ -95,24 +103,31 @@ fun NewAppointmentBottomSheet(
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedClientId by remember(preselectedClientId, clients) {
+    var selectedClientId by rememberSaveable(preselectedClientId) {
         mutableStateOf(preselectedClientId ?: clients.firstOrNull()?.id)
     }
-    var serviceCategory by remember { mutableStateOf(ServiceCategory.NAIL) }
-    var dayOffset by remember { mutableIntStateOf(0) }
-    var timeSlot by remember { mutableStateOf("17:00") }
-    var serviceTitle by remember { mutableStateOf("ترمیم لمینت + فرنچ مرواریدی") }
-    var estimatedPriceInput by remember { mutableStateOf("") }
-    var depositInput by remember { mutableStateOf("") }
-    var depositMethod by remember { mutableStateOf(PaymentMethod.CARD_TRANSFER) }
-    var note by remember { mutableStateOf("") }
+    LaunchedEffect(clients, preselectedClientId) {
+        val currentId = selectedClientId
+        if (currentId == null || clients.none { it.id == currentId }) {
+            selectedClientId = preselectedClientId?.takeIf { id -> clients.any { it.id == id } }
+                ?: clients.firstOrNull()?.id
+        }
+    }
+    var serviceCategory by rememberSaveable(preselectedClientId) { mutableStateOf(ServiceCategory.NAIL) }
+    var dayOffset by rememberSaveable(preselectedClientId) { mutableIntStateOf(0) }
+    var timeSlot by rememberSaveable(preselectedClientId) { mutableStateOf("17:00") }
+    var serviceTitle by rememberSaveable(preselectedClientId) { mutableStateOf("ترمیم لمینت + فرنچ مرواریدی") }
+    var estimatedPriceInput by rememberSaveable(preselectedClientId) { mutableStateOf("") }
+    var depositInput by rememberSaveable(preselectedClientId) { mutableStateOf("") }
+    var depositMethod by rememberSaveable(preselectedClientId) { mutableStateOf(PaymentMethod.CARD_TRANSFER) }
+    var note by rememberSaveable(preselectedClientId) { mutableStateOf("") }
 
     val parsedPrice = PersianFormatters.parseTomanInput(estimatedPriceInput)
     val parsedDeposit = PersianFormatters.parseTomanInput(depositInput)
-    val canSave = selectedClientId != null && serviceTitle.isNotBlank()
+    val canSave = !isSaving && selectedClientId != null && serviceTitle.isNotBlank()
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         sheetState = sheetState,
         containerColor = SilkPorcelain,
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
@@ -136,19 +151,34 @@ fun NewAppointmentBottomSheet(
                     style = MaterialTheme.typography.headlineSmall,
                     color = EspressoPlumInk
                 )
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = onDismiss, enabled = !isSaving) {
                     Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = MauveTaupeText)
                 }
             }
 
             SheetSectionTitle("مشتری")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(clients, key = { it.id }) { client ->
-                    StudioFilterChip(
-                        label = client.fullName,
-                        selected = client.id == selectedClientId,
-                        onClick = { selectedClientId = client.id }
+            if (clients.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CoralAlertContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "هنوز مشتری ثبت نشده است؛ ابتدا از «مشتری جدید» پرونده بسازید.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CoralAlert,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                     )
+                }
+            } else {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(clients, key = { it.id }) { client ->
+                        StudioFilterChip(
+                            label = client.fullName,
+                            selected = client.id == selectedClientId,
+                            onClick = { selectedClientId = client.id }
+                        )
+                    }
                 }
             }
 
@@ -301,11 +331,25 @@ fun NewAppointmentBottomSheet(
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = VelvetMulberry)
             ) {
-                Text(
-                    text = "ذخیره نوبت در برنامه",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "در حال ثبت نوبت...",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Text(
+                        text = "ذخیره نوبت در برنامه",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -316,6 +360,7 @@ fun NewAppointmentBottomSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NewClientBottomSheet(
+    isSaving: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (
         fullName: String,
@@ -329,17 +374,17 @@ fun NewClientBottomSheet(
     ) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var fullName by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var preferredStyle by remember { mutableStateOf("") }
-    var nailShape by remember { mutableStateOf("بادامی متوسط") }
-    var formulaNotes by remember { mutableStateOf("") }
-    var hairFormulaNotes by remember { mutableStateOf("") }
-    var allergyNote by remember { mutableStateOf("") }
-    var isVip by remember { mutableStateOf(false) }
+    var fullName by rememberSaveable { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("") }
+    var preferredStyle by rememberSaveable { mutableStateOf("") }
+    var nailShape by rememberSaveable { mutableStateOf("بادامی متوسط") }
+    var formulaNotes by rememberSaveable { mutableStateOf("") }
+    var hairFormulaNotes by rememberSaveable { mutableStateOf("") }
+    var allergyNote by rememberSaveable { mutableStateOf("") }
+    var isVip by rememberSaveable { mutableStateOf(false) }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         sheetState = sheetState,
         containerColor = SilkPorcelain,
         shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
@@ -363,7 +408,7 @@ fun NewClientBottomSheet(
                     style = MaterialTheme.typography.headlineSmall,
                     color = EspressoPlumInk
                 )
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = onDismiss, enabled = !isSaving) {
                     Icon(Icons.Rounded.Close, contentDescription = "بستن", tint = MauveTaupeText)
                 }
             }
@@ -491,7 +536,7 @@ fun NewClientBottomSheet(
                         isVip
                     )
                 },
-                enabled = fullName.isNotBlank() && phone.isNotBlank(),
+                enabled = !isSaving && fullName.isNotBlank() && phone.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
@@ -499,11 +544,25 @@ fun NewClientBottomSheet(
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = VelvetMulberry)
             ) {
-                Text(
-                    text = "ساخت پرونده مشتری",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "در حال ذخیره...",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Text(
+                        text = "ساخت پرونده مشتری",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))

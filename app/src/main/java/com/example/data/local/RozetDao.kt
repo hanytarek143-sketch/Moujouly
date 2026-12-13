@@ -164,7 +164,10 @@ interface RozetDao {
             return existingByKey.id
         }
 
-        val linkedAppt = visit.appointmentId?.let { getAppointmentById(it) }
+        val rawLinkedAppt = visit.appointmentId?.let { getAppointmentById(it) }
+        val linkedAppt = rawLinkedAppt?.takeIf {
+            it.clientId == visit.clientId && it.serviceCategory == visit.serviceCategory
+        }
         if (linkedAppt?.linkedVisitId != null) {
             return linkedAppt.linkedVisitId
         }
@@ -186,6 +189,7 @@ interface RozetDao {
         val insertedVisitId = insertVisit(
             visit.copy(
                 id = 0L,
+                appointmentId = linkedAppt?.id,
                 depositApplied = appliedDeposit,
                 paidAmount = totalCredited,
                 paymentStatus = computedStatus,

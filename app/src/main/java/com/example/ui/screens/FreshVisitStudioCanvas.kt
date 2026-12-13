@@ -78,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -191,26 +192,36 @@ fun FreshVisitStudioCanvas(
         }
     }
 
-    var selectedClientId by remember(workspace.submissionKey, clients) {
+    var selectedClientId by rememberSaveable(workspace.submissionKey) {
         mutableStateOf(workspace.initialClientId ?: clients.firstOrNull()?.id)
     }
-    var serviceCategory by remember(workspace.submissionKey) {
+    LaunchedEffect(clients, workspace.initialClientId) {
+        val currentId = selectedClientId
+        if (currentId == null || clients.none { it.id == currentId }) {
+            selectedClientId = workspace.initialClientId?.takeIf { id -> clients.any { it.id == id } }
+                ?: clients.firstOrNull()?.id
+        }
+    }
+    var serviceCategory by rememberSaveable(workspace.submissionKey) {
         mutableStateOf(workspace.initialServiceCategory)
     }
-    var referenceExpanded by remember(workspace.submissionKey) { mutableStateOf(true) }
+    var referenceExpanded by rememberSaveable(workspace.submissionKey) { mutableStateOf(true) }
 
     val selectedClient = remember(clients, selectedClientId) {
         clients.firstOrNull { it.id == selectedClientId }
     }
 
-    // Resolve active appointment only if linked or explicitly matching client + today + same service
+    // Resolve active appointment strictly for matching client + SAME service category + uncompleted
     val activeAppointment = remember(workspace.linkedAppointment, allAppointments, selectedClientId, serviceCategory, todayKey) {
         val explicit = workspace.linkedAppointment?.let { linked ->
             allAppointments.firstOrNull { it.id == linked.id } ?: linked
         }
         when {
-            explicit != null && explicit.clientId == selectedClientId && explicit.linkedVisitId == null -> explicit
-            workspace.linkedAppointment == null && selectedClientId != null -> {
+            explicit != null &&
+                explicit.clientId == selectedClientId &&
+                explicit.serviceCategory == serviceCategory &&
+                explicit.linkedVisitId == null -> explicit
+            selectedClientId != null -> {
                 allAppointments.firstOrNull {
                     it.clientId == selectedClientId &&
                         it.dateKey == todayKey &&
@@ -256,7 +267,7 @@ fun FreshVisitStudioCanvas(
     }
 
     // Fresh Sheet form state — Notice: price, payment, and private photo ALWAYS start BLANK!
-    var serviceTitle by remember(workspace.submissionKey) {
+    var serviceTitle by rememberSaveable(workspace.submissionKey) {
         mutableStateOf(
             activeAppointment?.serviceTitle ?: if (serviceCategory == ServiceCategory.HAIR_COLOR) {
                 "ریشه‌گیری و رنگساژ"
@@ -267,17 +278,17 @@ fun FreshVisitStudioCanvas(
     }
 
     // Nail specialized fields
-    var nailShape by remember(workspace.submissionKey) { mutableStateOf("") }
-    var nailBaseMaterial by remember(workspace.submissionKey) { mutableStateOf("") }
-    var nailDesignCode by remember(workspace.submissionKey) { mutableStateOf("") }
+    var nailShape by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var nailBaseMaterial by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var nailDesignCode by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
 
     // Hair color specialized fields
-    var hairColorFormula by remember(workspace.submissionKey) { mutableStateOf("") }
-    var hairOxidantRatio by remember(workspace.submissionKey) { mutableStateOf("") }
-    var hairProcessingMinutes by remember(workspace.submissionKey) { mutableStateOf("") }
-    var hairCareNote by remember(workspace.submissionKey) { mutableStateOf("") }
+    var hairColorFormula by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var hairOxidantRatio by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var hairProcessingMinutes by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var hairCareNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
 
-    var generalNote by remember(workspace.submissionKey) { mutableStateOf("") }
+    var generalNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
 
     // Track which technical detail chips have been carried over from referenceVisit
     var carriedKeys by remember(workspace.submissionKey, selectedClientId, serviceCategory) {
@@ -285,14 +296,15 @@ fun FreshVisitStudioCanvas(
     }
 
     // Private photo (copied to filesDir — NO sample photos!)
-    var privatePhotoPath by remember(workspace.submissionKey) { mutableStateOf<String?>(null) }
+    var privatePhotoPath by rememberSaveable(workspace.submissionKey) { mutableStateOf<String?>(null) }
+    var photoErrorMessage by rememberSaveable(workspace.submissionKey) { mutableStateOf<String?>(null) }
     var isSavingPhoto by remember { mutableStateOf(false) }
 
     // Financial fields: STRICTLY BLANK by default, NO default full payment!
-    var totalPriceInput by remember(workspace.submissionKey) { mutableStateOf("") }
-    var paidTodayInput by remember(workspace.submissionKey) { mutableStateOf("") }
-    var paymentMethod by remember(workspace.submissionKey) { mutableStateOf(PaymentMethod.CARD_POS) }
-    var paymentNote by remember(workspace.submissionKey) { mutableStateOf("") }
+    var totalPriceInput by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var paidTodayInput by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
+    var paymentMethod by rememberSaveable(workspace.submissionKey) { mutableStateOf(PaymentMethod.CARD_POS) }
+    var paymentNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
 
     val parsedTotal = PersianFormatters.parseTomanInput(totalPriceInput)
     val parsedPaidToday = PersianFormatters.parseTomanInput(paidTodayInput)
@@ -305,10 +317,14 @@ fun FreshVisitStudioCanvas(
     ) { uri ->
         if (uri != null) {
             isSavingPhoto = true
+            photoErrorMessage = null
             coroutineScope.launch {
                 val persistedPath = PrivatePhotoStorage.persistPickedPhoto(context, uri)
                 if (persistedPath != null) {
                     privatePhotoPath = persistedPath
+                    photoErrorMessage = null
+                } else {
+                    photoErrorMessage = "ذخیرهٔ عکس خصوصی ممکن نشد؛ لطفاً عکس دیگری انتخاب کنید یا دوباره تلاش کنید."
                 }
                 isSavingPhoto = false
             }
@@ -753,12 +769,17 @@ fun FreshVisitStudioCanvas(
                             PrivatePhotoAttachmentCard(
                                 privatePhotoPath = privatePhotoPath,
                                 isSavingPhoto = isSavingPhoto,
+                                photoErrorMessage = photoErrorMessage,
                                 onPickFromGallery = {
+                                    photoErrorMessage = null
                                     photoPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
-                                onRemovePhoto = { privatePhotoPath = null }
+                                onRemovePhoto = {
+                                    privatePhotoPath = null
+                                    photoErrorMessage = null
+                                }
                             )
 
                             // Financial Section: Deposit (Applied Once) + Explicit Unfilled Price & Payment
@@ -1638,6 +1659,7 @@ private fun HairColorTechnicalSection(
 private fun PrivatePhotoAttachmentCard(
     privatePhotoPath: String?,
     isSavingPhoto: Boolean,
+    photoErrorMessage: String?,
     onPickFromGallery: () -> Unit,
     onRemovePhoto: () -> Unit
 ) {
@@ -1668,6 +1690,24 @@ private fun PrivatePhotoAttachmentCard(
                     contentColor = MauveTaupeText,
                     icon = Icons.Rounded.Lock
                 )
+            }
+
+            if (!photoErrorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = CoralAlertContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fresh_photo_error_banner")
+                ) {
+                    Text(
+                        text = photoErrorMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CoralAlert,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
             }
 
             if (privatePhotoPath != null) {

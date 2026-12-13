@@ -114,6 +114,9 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
     val selectedClientDetail by viewModel.selectedClientDetail.collectAsStateWithLifecycle()
     val isSubmittingVisit by viewModel.isSubmittingVisit.collectAsStateWithLifecycle()
+    val isSavingAppointment by viewModel.isSavingAppointment.collectAsStateWithLifecycle()
+    val isSavingClient by viewModel.isSavingClient.collectAsStateWithLifecycle()
+    val settlingVisitIds by viewModel.settlingVisitIds.collectAsStateWithLifecycle()
     val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
     val pendingDeposits by viewModel.pendingDeposits.collectAsStateWithLifecycle()
     val paymentsWithClients by viewModel.paymentsWithClients.collectAsStateWithLifecycle()
@@ -248,7 +251,8 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                                         remainingAmount = remaining,
                                         method = PaymentMethod.CARD_POS
                                     )
-                                }
+                                },
+                                settlingVisitIds = settlingVisitIds
                             )
                         }
                     }
@@ -333,11 +337,13 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         is StudioSheet.NewAppointment -> NewAppointmentBottomSheet(
             clients = allClients,
             preselectedClientId = sheet.preselectedClientId,
+            isSaving = isSavingAppointment,
             onDismiss = viewModel::dismissSheet,
             onSave = viewModel::saveAppointment
         )
 
         StudioSheet.NewClient -> NewClientBottomSheet(
+            isSaving = isSavingClient,
             onDismiss = viewModel::dismissSheet,
             onSave = viewModel::saveNewClient
         )

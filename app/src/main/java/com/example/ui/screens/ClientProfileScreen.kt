@@ -123,6 +123,7 @@ fun ClientProfileScreen(
     onBookNewAppointment: () -> Unit,
     onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
     onSettleVisitBalance: (Long, Long) -> Unit,
+    settlingVisitIds: Set<Long> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -789,6 +790,7 @@ fun ClientProfileScreen(
                         visit = visit,
                         visitNumber = visitNumber,
                         historyRefKey = historyRefKey,
+                        isSettling = visit.id in settlingVisitIds,
                         reduceMotion = reduceMotion,
                         sharedTransitionScope = sharedTransitionScope,
                         animatedVisibilityScope = animatedVisibilityScope,
@@ -955,6 +957,7 @@ private fun VisitHistoryCard(
     visit: VisitEntity,
     visitNumber: Int,
     historyRefKey: String,
+    isSettling: Boolean,
     reduceMotion: Boolean,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -1181,10 +1184,10 @@ private fun VisitHistoryCard(
                             Surface(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSettleBalance(remaining) }
+                                    .clickable(enabled = !isSettling) { onSettleBalance(remaining) }
                                     .testTag("settle_balance_${visit.id}"),
                                 shape = RoundedCornerShape(12.dp),
-                                color = DeepMulberry
+                                color = if (isSettling) DeepMulberry.copy(alpha = 0.55f) else DeepMulberry
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -1198,7 +1201,7 @@ private fun VisitHistoryCard(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "تسویه",
+                                        text = if (isSettling) "در حال ثبت..." else "تسویه",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold

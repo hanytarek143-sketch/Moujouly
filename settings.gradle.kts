@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "RozetStudio"
+rootProject.name = "MojoliStudio"
 
 include(":app")

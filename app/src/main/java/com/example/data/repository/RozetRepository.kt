@@ -99,18 +99,21 @@ class RozetRepository(private val dao: RozetDao) {
 
     val clientSummaries: Flow<List<ClientSummary>> = combine(
         dao.observeClients(),
-        dao.observeAllVisits()
-    ) { clients, visits ->
+        dao.observeAllVisits(),
+        dao.observeAllPayments()
+    ) { clients, visits, payments ->
         val visitsByClient = visits.groupBy { it.clientId }
+        val paymentsByClient = payments.groupBy { it.clientId }
         clients.map { client ->
             val clientVisits = visitsByClient[client.id].orEmpty()
+            val clientPayments = paymentsByClient[client.id].orEmpty()
             val latestWithPhoto = clientVisits.firstOrNull { !it.photoRef.isNullOrBlank() }?.photoRef
                 ?: client.coverPhotoRef
             ClientSummary(
                 client = client,
                 visitCount = clientVisits.size,
                 photoCount = clientVisits.count { !it.photoRef.isNullOrBlank() },
-                totalSpent = clientVisits.sumOf { it.paidAmount },
+                totalSpent = clientPayments.sumOf { it.amount },
                 unpaidBalance = clientVisits.sumOf { (it.totalPrice - it.paidAmount).coerceAtLeast(0L) },
                 lastVisitDateLabel = clientVisits.firstOrNull()?.jalaliDateLabel,
                 latestPhotoRef = latestWithPhoto,
@@ -156,7 +159,7 @@ class RozetRepository(private val dao: RozetDao) {
                 visits = visits,
                 appointments = clientAppointments,
                 payments = payments,
-                totalSpent = visits.sumOf { it.paidAmount },
+                totalSpent = payments.sumOf { it.amount },
                 unpaidBalance = visits.sumOf { (it.totalPrice - it.paidAmount).coerceAtLeast(0L) }
             )
         }

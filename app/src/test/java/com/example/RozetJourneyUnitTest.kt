@@ -11,14 +11,25 @@ import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.data.repository.FreshVisitSubmission
 import com.example.data.repository.RozetRepository
+import com.example.ui.AppStage
+import com.example.ui.RozetViewModel
+import com.example.ui.StudioSheet
 import com.example.util.PersianFormatters
 import com.example.util.PrivatePhotoStorage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -410,10 +421,240 @@ class RozetJourneyUnitTest {
         assertEquals(tempPrivatePhoto.absolutePath, resolvedFile!!.absolutePath)
     }
 
+    @Test
+    fun crossServiceVisit_neverConsumesOtherServiceDepositOrAppointment() = runBlocking {
+        val dao = InMemoryRozetDao()
+        val repo = RozetRepository(dao)
+
+        val todayKey = PersianFormatters.todayDateKey()
+        val todayJalali = PersianFormatters.jalaliDateWithYear(0)
+        val clientId = repo.addClient(
+            fullName = "مهشید رضایی",
+            phone = "۰۹۱۲۵۵۵۶۶۷۷",
+            preferredStyle = "ترمیم ناخن و رنگ مو",
+            nailShape = "بادامی",
+            formulaNotes = "",
+            hairFormulaNotes = "",
+            allergyNote = "",
+            isVip = false
+        )
+
+        // Client books a NAIL appointment with 200,000 deposit
+        val nailApptId = repo.addAppointment(
+            clientId = clientId,
+            dateKey = todayKey,
+            jalaliDateLabel = todayJalali,
+            timeSlot = "11:00",
+            serviceCategory = ServiceCategory.NAIL,
+            serviceTitle = "ترمیم لمینت",
+            estimatedPrice = 650_000L,
+            depositAmount = 200_000L,
+            depositMethod = PaymentMethod.CARD_TRANSFER,
+            note = "",
+            depositReceivedDateKey = todayKey,
+            depositReceivedJalaliLabel = todayJalali
+        )
+
+        // Immediately, both clientSummaries and observeClientDetail consistently show 200,000 paid
+        assertEquals(200_000L, repo.clientSummaries.first().first { it.client.id == clientId }.totalSpent)
+        assertEquals(200_000L, repo.observeClientDetail(clientId).first()!!.totalSpent)
+
+        // Now record a HAIR_COLOR visit while passing nailApptId -> must NOT consume the NAIL deposit or close nailApptId
+        val hairVisitId = repo.recordVisitAndPayment(
+            FreshVisitSubmission(
+                submissionKey = "cross-service-hair-1",
+                clientId = clientId,
+                appointmentId = nailApptId,
+                serviceCategory = ServiceCategory.HAIR_COLOR,
+                serviceTitle = "رنگساژ کاراملی",
+                totalPrice = 900_000L,
+                paidToday = 900_000L,
+                paymentMethod = PaymentMethod.CARD_POS
+            )
+        )
+
+        val detailMid = repo.observeClientDetail(clientId).first()!!
+        val hairVisit = detailMid.visits.first { it.id == hairVisitId }
+        assertNull(hairVisit.appointmentId)
+        assertEquals(0L, hairVisit.depositApplied)
+        assertEquals(900_000L, hairVisit.paidAmount)
+
+        val nailApptStillOpen = dao.getAppointmentById(nailApptId)!!
+        assertEquals(AppointmentStatus.SCHEDULED, nailApptStillOpen.status)
+        assertNull(nailApptStillOpen.linkedVisitId)
+        assertNull(nailApptStillOpen.depositAppliedVisitId)
+
+        // Later record the matching NAIL visit -> deposit applies strictly ONCE
+        val nailVisitId = repo.recordVisitAndPayment(
+            FreshVisitSubmission(
+                submissionKey = "cross-service-nail-1",
+                clientId = clientId,
+                appointmentId = nailApptId,
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "ترمیم لمینت",
+                totalPrice = 650_000L,
+                paidToday = 450_000L,
+                paymentMethod = PaymentMethod.CARD_POS
+            )
+        )
+
+        val detailAfter = repo.observeClientDetail(clientId).first()!!
+        val nailVisit = detailAfter.visits.first { it.id == nailVisitId }
+        assertEquals(nailApptId, nailVisit.appointmentId)
+        assertEquals(200_000L, nailVisit.depositApplied)
+        assertEquals(650_000L, nailVisit.paidAmount)
+        // Total cash collected = 200k deposit + 900k hair + 450k nail balance = 1,550,000 (consistent everywhere!)
+        assertEquals(1_550_000L, detailAfter.totalSpent)
+        assertEquals(1_550_000L, repo.clientSummaries.first().first { it.client.id == clientId }.totalSpent)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun viewModel_doubleTapGuards_preventDuplicateClientAppointmentVisitAndSettlement() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val dao = InMemoryRozetDao()
+            val repo = RozetRepository(dao)
+            val vm = RozetViewModel(
+                realRepository = repo,
+                createIsolatedDemoDb = { error("Not needed in this test") }
+            )
+
+            // 1. Double-tap saveNewClient -> strictly 1 client created
+            vm.openNewClientSheet()
+            vm.saveNewClient("نگین بهرامی", "۰۹۱۲۳۳۳۴۴۵۵", "فرنچ", "بادامی", "", "", "", false)
+            vm.saveNewClient("نگین بهرامی", "۰۹۱۲۳۳۳۴۴۵۵", "فرنچ", "بادامی", "", "", "", false)
+            advanceUntilIdle()
+            assertEquals(1, repo.allClients.first().size)
+            val clientId = repo.allClients.first().first().id
+
+            // 2. Double-tap saveAppointment with deposit -> strictly 1 appointment & 1 deposit payment
+            vm.openNewAppointmentSheet(clientId)
+            vm.saveAppointment(clientId, 0, "15:30", ServiceCategory.NAIL, "ترمیم لمینت", 700_000L, 150_000L, PaymentMethod.CARD_TRANSFER, "")
+            vm.saveAppointment(clientId, 0, "15:30", ServiceCategory.NAIL, "ترمیم لمینت", 700_000L, 150_000L, PaymentMethod.CARD_TRANSFER, "")
+            advanceUntilIdle()
+            assertEquals(1, repo.allAppointments.first().size)
+            assertEquals(1, repo.paymentsWithClients.first().size)
+            assertEquals(150_000L, repo.paymentsWithClients.first().first().payment.amount)
+            val apptId = repo.allAppointments.first().first().id
+
+            // 3. Double-tap submitFreshVisit (leaving 350,000 unpaid balance) -> strictly 1 visit
+            val submission = FreshVisitSubmission(
+                submissionKey = "vm-double-tap-visit",
+                clientId = clientId,
+                appointmentId = apptId,
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "ترمیم لمینت",
+                totalPrice = 700_000L,
+                paidToday = 200_000L,
+                paymentMethod = PaymentMethod.CARD_POS
+            )
+            vm.openFreshVisitWorkspace(clientId = clientId)
+            vm.submitFreshVisit(submission)
+            vm.submitFreshVisit(submission)
+            advanceUntilIdle()
+            assertEquals(1, repo.allVisits.first().size)
+            assertEquals(2, repo.paymentsWithClients.first().size) // 150k deposit + 200k today
+            val visitId = repo.allVisits.first().first().id
+
+            // 4. Double-tap settleBalance -> strictly 1 settlement payment of 350,000
+            vm.settleBalance(visitId, 350_000L, PaymentMethod.CARD_POS)
+            vm.settleBalance(visitId, 350_000L, PaymentMethod.CARD_POS)
+            advanceUntilIdle()
+            assertEquals(3, repo.paymentsWithClients.first().size)
+            assertEquals(700_000L, repo.paymentsWithClients.first().sumOf { it.payment.amount })
+            assertEquals(PaymentStatus.PAID, repo.allVisits.first().first().paymentStatus)
+            assertTrue(vm.settlingVisitIds.value.isEmpty())
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun viewModel_saveErrors_preserveOpenForms_and_allowCleanRetry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val dao = InMemoryRozetDao()
+            val repo = RozetRepository(dao)
+            val vm = RozetViewModel(
+                realRepository = repo,
+                createIsolatedDemoDb = { error("Not needed in this test") }
+            )
+
+            // 1. Client save error keeps NewClient sheet open and allows retry
+            vm.openNewClientSheet()
+            dao.failNextInsertClient = true
+            vm.saveNewClient("آیدا رحیمی", "۰۹۱۲۷۷۷۸۸۹۹", "نود", "بیضی", "", "", "", false)
+            advanceUntilIdle()
+            assertEquals(StudioSheet.NewClient, vm.activeSheet.value)
+            assertFalse(vm.isSavingClient.value)
+            assertNotNull(vm.snackbarMessage.value)
+            assertEquals(0, repo.allClients.first().size)
+
+            // Retry succeeds cleanly
+            vm.saveNewClient("آیدا رحیمی", "۰۹۱۲۷۷۷۸۸۹۹", "نود", "بیضی", "", "", "", false)
+            advanceUntilIdle()
+            assertEquals(StudioSheet.None, vm.activeSheet.value)
+            assertEquals(1, repo.allClients.first().size)
+            val clientId = repo.allClients.first().first().id
+
+            // 2. Appointment save error keeps NewAppointment sheet open and allows retry
+            vm.openNewAppointmentSheet(clientId)
+            dao.failNextInsertAppointment = true
+            vm.saveAppointment(clientId, 0, "17:00", ServiceCategory.NAIL, "ژلیش", 450_000L, 100_000L, PaymentMethod.CARD_TRANSFER, "")
+            advanceUntilIdle()
+            assertTrue(vm.activeSheet.value is StudioSheet.NewAppointment)
+            assertFalse(vm.isSavingAppointment.value)
+            assertEquals(0, repo.allAppointments.first().size)
+            assertEquals(0, repo.paymentsWithClients.first().size)
+
+            // Retry succeeds cleanly
+            vm.saveAppointment(clientId, 0, "17:00", ServiceCategory.NAIL, "ژلیش", 450_000L, 100_000L, PaymentMethod.CARD_TRANSFER, "")
+            advanceUntilIdle()
+            assertEquals(StudioSheet.None, vm.activeSheet.value)
+            assertEquals(1, repo.allAppointments.first().size)
+
+            // 3. Visit save error keeps FreshVisit workspace open (no lost form) and allows retry with same key
+            vm.openFreshVisitWorkspace(clientId = clientId)
+            val workspaceStage = vm.appStage.value as AppStage.FreshVisit
+            val submission = FreshVisitSubmission(
+                submissionKey = workspaceStage.workspace.submissionKey,
+                clientId = clientId,
+                appointmentId = null,
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "ژلیش ساده",
+                totalPrice = 450_000L,
+                paidToday = 450_000L,
+                paymentMethod = PaymentMethod.CARD_POS
+            )
+            dao.failNextInsertVisit = true
+            vm.submitFreshVisit(submission)
+            advanceUntilIdle()
+            assertTrue(vm.appStage.value is AppStage.FreshVisit)
+            assertFalse(vm.isSubmittingVisit.value)
+            assertEquals(0, repo.allVisits.first().size)
+
+            // Retry with the exact same submissionKey succeeds
+            vm.submitFreshVisit(submission)
+            advanceUntilIdle()
+            assertTrue(vm.appStage.value is AppStage.ClientProfile)
+            assertEquals(1, repo.allVisits.first().size)
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     /**
      * Faithful in-memory Room DAO backing the real default transaction methods on RozetDao.
      */
     private class InMemoryRozetDao : RozetDao {
+        var failNextInsertClient = false
+        var failNextInsertAppointment = false
+        var failNextInsertVisit = false
+
         private var nextClientId = 1L
         private var nextApptId = 1L
         private var nextVisitId = 1L
@@ -482,6 +723,10 @@ class RozetJourneyUnitTest {
         }
 
         override suspend fun insertClient(client: ClientEntity): Long {
+            if (failNextInsertClient) {
+                failNextInsertClient = false
+                throw IllegalStateException("Simulated DB write error on client")
+            }
             val id = nextClientId++
             clientsFlow.value = clientsFlow.value + client.copy(id = id)
             return id
@@ -500,6 +745,10 @@ class RozetJourneyUnitTest {
         }
 
         override suspend fun insertAppointment(appointment: AppointmentEntity): Long {
+            if (failNextInsertAppointment) {
+                failNextInsertAppointment = false
+                throw IllegalStateException("Simulated DB write error on appointment")
+            }
             val id = nextApptId++
             appointmentsFlow.value = appointmentsFlow.value + appointment.copy(id = id)
             return id
@@ -529,6 +778,10 @@ class RozetJourneyUnitTest {
         }
 
         override suspend fun insertVisit(visit: VisitEntity): Long {
+            if (failNextInsertVisit) {
+                failNextInsertVisit = false
+                throw IllegalStateException("Simulated DB write error on visit")
+            }
             require(visitsFlow.value.none { it.clientSubmissionKey == visit.clientSubmissionKey }) {
                 "UNIQUE constraint failed: visits.clientSubmissionKey"
             }

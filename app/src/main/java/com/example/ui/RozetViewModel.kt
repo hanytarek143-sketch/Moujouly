@@ -18,6 +18,7 @@ import com.example.data.repository.PendingDepositItem
 import com.example.data.repository.RozetRepository
 import com.example.ui.components.StudioTab
 import com.example.util.PersianFormatters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -127,6 +128,15 @@ class RozetViewModel(
     private val _isSubmittingVisit = MutableStateFlow(false)
     val isSubmittingVisit: StateFlow<Boolean> = _isSubmittingVisit.asStateFlow()
 
+    private val _isSavingAppointment = MutableStateFlow(false)
+    val isSavingAppointment: StateFlow<Boolean> = _isSavingAppointment.asStateFlow()
+
+    private val _isSavingClient = MutableStateFlow(false)
+    val isSavingClient: StateFlow<Boolean> = _isSavingClient.asStateFlow()
+
+    private val _settlingVisitIds = MutableStateFlow<Set<Long>>(emptySet())
+    val settlingVisitIds: StateFlow<Set<Long>> = _settlingVisitIds.asStateFlow()
+
     private val _activeSheet = MutableStateFlow<StudioSheet>(StudioSheet.None)
     val activeSheet: StateFlow<StudioSheet> = _activeSheet.asStateFlow()
 
@@ -137,6 +147,7 @@ class RozetViewModel(
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
     private val activeSubmissionKeys = mutableSetOf<String>()
+    private val inFlightSettleIds = mutableSetOf<Long>()
 
     val allClients: StateFlow<List<ClientEntity>> = activeRepositoryFlow
         .flatMapLatest { it.allClients }
@@ -341,6 +352,7 @@ class RozetViewModel(
     }
 
     fun dismissSheet() {
+        if (_isSavingAppointment.value || _isSavingClient.value) return
         _activeSheet.value = StudioSheet.None
     }
 
@@ -358,12 +370,22 @@ class RozetViewModel(
 
     fun markAppointmentInProgress(appointmentId: Long) {
         viewModelScope.launch {
-            currentRepository().updateAppointmentStatus(appointmentId, AppointmentStatus.IN_PROGRESS)
-            _snackbarMessage.value = "وضعیت نوبت به «در حال انجام» تغییر کرد"
+            try {
+                currentRepository().updateAppointmentStatus(appointmentId, AppointmentStatus.IN_PROGRESS)
+                _snackbarMessage.value = "وضعیت نوبت به «در حال انجام» تغییر کرد"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _snackbarMessage.value = "تغییر وضعیت نوبت انجام نشد؛ لطفاً دوباره تلاش کنید"
+            }
         }
     }
 
     fun submitFreshVisit(submission: FreshVisitSubmission) {
+        if (submission.serviceTitle.isBlank() || submission.totalPrice <= 0L) {
+            _snackbarMessage.value = "لطفاً عنوان خدمت و مبلغ معتبر را وارد کنید"
+            return
+        }
         if (_isSubmittingVisit.value) return
         synchronized(activeSubmissionKeys) {
             if (!activeSubmissionKeys.add(submission.submissionKey)) return
@@ -378,6 +400,11 @@ class RozetViewModel(
                     sourceCardKey = current?.returnCardKey ?: "client_${submission.clientId}"
                 )
                 _snackbarMessage.value = "برگهٔ تازه بدون تغییر در سوابق قبلی ثبت شد ✨"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep FreshVisit workspace open so user NEVER loses form input on error
+                _snackbarMessage.value = "ثبت مراجعه با خطا روبه‌رو شد؛ اطلاعات فرم حفظ شد، دوباره امتحان کنید"
             } finally {
                 _isSubmittingVisit.value = false
                 synchronized(activeSubmissionKeys) {
@@ -398,27 +425,44 @@ class RozetViewModel(
         depositMethod: String,
         note: String
     ) {
+        if (serviceTitle.isBlank()) {
+            _snackbarMessage.value = "عنوان خدمت را وارد کنید"
+            return
+        }
+        if (_isSavingAppointment.value) return
+        _isSavingAppointment.value = true
         viewModelScope.launch {
-            val dateKey = PersianFormatters.offsetDateKey(dayOffset)
-            val jalali = PersianFormatters.jalaliDateWithYear(dayOffset)
-            currentRepository().addAppointment(
-                clientId = clientId,
-                dateKey = dateKey,
-                jalaliDateLabel = jalali,
-                timeSlot = timeSlot,
-                serviceCategory = serviceCategory,
-                serviceTitle = serviceTitle,
-                estimatedPrice = estimatedPrice,
-                depositAmount = depositAmount,
-                depositMethod = depositMethod,
-                note = note
-            )
-            _activeSheet.value = StudioSheet.None
-            _selectedDayOffset.value = dayOffset
-            _snackbarMessage.value = if (depositAmount > 0L) {
-                "نوبت و بیعانهٔ ${PersianFormatters.formatToman(depositAmount)} به تاریخ امروز ثبت شد"
-            } else {
-                "نوبت جدید در برنامه ثبت شد"
+            try {
+                val safePrice = estimatedPrice.coerceAtLeast(0L)
+                val safeDeposit = depositAmount.coerceAtLeast(0L)
+                val dateKey = PersianFormatters.offsetDateKey(dayOffset)
+                val jalali = PersianFormatters.jalaliDateWithYear(dayOffset)
+                currentRepository().addAppointment(
+                    clientId = clientId,
+                    dateKey = dateKey,
+                    jalaliDateLabel = jalali,
+                    timeSlot = timeSlot,
+                    serviceCategory = serviceCategory,
+                    serviceTitle = serviceTitle,
+                    estimatedPrice = safePrice,
+                    depositAmount = safeDeposit,
+                    depositMethod = depositMethod,
+                    note = note
+                )
+                _activeSheet.value = StudioSheet.None
+                _selectedDayOffset.value = dayOffset
+                _snackbarMessage.value = if (safeDeposit > 0L) {
+                    "نوبت و بیعانهٔ ${PersianFormatters.formatToman(safeDeposit)} به تاریخ امروز ثبت شد"
+                } else {
+                    "نوبت جدید در برنامه ثبت شد"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep NewAppointment sheet open so entered values are preserved on error
+                _snackbarMessage.value = "ثبت نوبت انجام نشد؛ اطلاعات فرم حفظ شد، دوباره تلاش کنید"
+            } finally {
+                _isSavingAppointment.value = false
             }
         }
     }
@@ -433,35 +477,68 @@ class RozetViewModel(
         allergyNote: String,
         isVip: Boolean
     ) {
+        val trimmedName = fullName.trim()
+        val trimmedPhone = phone.trim()
+        if (trimmedName.isBlank() || trimmedPhone.isBlank()) {
+            _snackbarMessage.value = "نام و شماره تماس مشتری را وارد کنید"
+            return
+        }
+        if (_isSavingClient.value) return
+        _isSavingClient.value = true
         viewModelScope.launch {
-            val newId = currentRepository().addClient(
-                fullName = fullName,
-                phone = phone,
-                preferredStyle = preferredStyle,
-                nailShape = nailShape,
-                formulaNotes = formulaNotes,
-                hairFormulaNotes = hairFormulaNotes,
-                allergyNote = allergyNote,
-                isVip = isVip,
-                coverPhotoRef = null
-            )
-            _activeSheet.value = StudioSheet.None
-            _appStage.value = AppStage.ClientProfile(
-                clientId = newId,
-                sourceCardKey = "client_$newId"
-            )
-            _snackbarMessage.value = "پرونده $fullName ساخته شد ✨"
+            try {
+                val newId = currentRepository().addClient(
+                    fullName = trimmedName,
+                    phone = trimmedPhone,
+                    preferredStyle = preferredStyle,
+                    nailShape = nailShape,
+                    formulaNotes = formulaNotes,
+                    hairFormulaNotes = hairFormulaNotes,
+                    allergyNote = allergyNote,
+                    isVip = isVip,
+                    coverPhotoRef = null
+                )
+                _activeSheet.value = StudioSheet.None
+                _appStage.value = AppStage.ClientProfile(
+                    clientId = newId,
+                    sourceCardKey = "client_$newId"
+                )
+                _snackbarMessage.value = "پرونده $trimmedName ساخته شد ✨"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep NewClient sheet open so entered details are preserved on error
+                _snackbarMessage.value = "ساخت پرونده انجام نشد؛ اطلاعات فرم حفظ شد، دوباره تلاش کنید"
+            } finally {
+                _isSavingClient.value = false
+            }
         }
     }
 
     fun settleBalance(visitId: Long, remainingAmount: Long, method: String) {
+        if (remainingAmount <= 0L) return
+        synchronized(inFlightSettleIds) {
+            if (!inFlightSettleIds.add(visitId)) return
+            _settlingVisitIds.value = inFlightSettleIds.toSet()
+        }
         viewModelScope.launch {
-            currentRepository().settleVisitBalance(
-                visitId = visitId,
-                additionalAmount = remainingAmount,
-                method = method
-            )
-            _snackbarMessage.value = "مانده حساب تسویه و به تاریخ امروز ثبت شد"
+            try {
+                currentRepository().settleVisitBalance(
+                    visitId = visitId,
+                    additionalAmount = remainingAmount,
+                    method = method
+                )
+                _snackbarMessage.value = "مانده حساب تسویه و به تاریخ امروز ثبت شد"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _snackbarMessage.value = "تسویه مانده انجام نشد؛ لطفاً دوباره تلاش کنید"
+            } finally {
+                synchronized(inFlightSettleIds) {
+                    inFlightSettleIds.remove(visitId)
+                    _settlingVisitIds.value = inFlightSettleIds.toSet()
+                }
+            }
         }
     }
 

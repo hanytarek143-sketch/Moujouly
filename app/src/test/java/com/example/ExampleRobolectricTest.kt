@@ -26,7 +26,7 @@ class ExampleRobolectricTest {
     fun `read persian app name from resources`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("رُزِت", appName)
+        assertEquals("موژولی", appName)
     }
 
     @Test

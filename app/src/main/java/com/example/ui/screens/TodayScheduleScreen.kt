@@ -354,7 +354,7 @@ private fun StudioScheduleHeader(
                     }
                 }
                 Text(
-                    text = "استودیو رُزِت • ناخن و رنگ مو",
+                    text = "موژولی • ناخن و رنگ مو",
                     style = MaterialTheme.typography.labelLarge,
                     color = VelvetMulberry,
                     fontWeight = FontWeight.Bold,
@@ -1134,7 +1134,7 @@ private fun RealStudioWelcomeCard(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "دفتر واقعی رُزِت آمادهٔ کار است",
+                        text = "دفتر واقعی موژولی آمادهٔ کار است",
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White,
                         fontWeight = FontWeight.Bold
