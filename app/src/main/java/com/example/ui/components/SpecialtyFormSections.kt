@@ -44,12 +44,14 @@ import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.LocalMojoliPalette
 import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.RoseSandBorder
 import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.SoftMauveHint
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
@@ -102,11 +104,12 @@ fun LashExtensionTechnicalSection(
     onRefillChange: (jalaliLabel: String, dateKey: String) -> Unit
 ) {
     val activeMapPreset = lashMapPresets.firstOrNull { eyeMap.contains(it.label) } ?: lashMapPresets.first()
+    val palette = LocalMojoliPalette.current
 
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = IvoryCard,
-        border = BorderStroke(1.dp, Color(0xFF6B2D7E).copy(alpha = 0.28f)),
+        border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.28f)),
         modifier = Modifier.testTag("lash_technical_section")
     ) {
         Column(
@@ -122,7 +125,7 @@ fun LashExtensionTechnicalSection(
                 Icon(
                     imageVector = Icons.Rounded.Visibility,
                     contentDescription = null,
-                    tint = Color(0xFF6B2D7E),
+                    tint = palette.primary,
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
@@ -245,10 +248,15 @@ private fun LashEyeMapPreviewCard(
     zoneLengths: List<Int>,
     caption: String
 ) {
+    val palette = LocalMojoliPalette.current
+    val lidColor = palette.primary
+    val primaryLashColor = palette.ink
+    val wispyLashColor = palette.secondary.copy(alpha = 0.68f)
+
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFFF6EEF9),
-        border = BorderStroke(1.dp, Color(0xFF6B2D7E).copy(alpha = 0.16f)),
+        color = palette.softSurface,
+        border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.18f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -276,7 +284,7 @@ private fun LashEyeMapPreviewCard(
                 }
                 drawPath(
                     path = lidPath,
-                    color = Color(0xFF6B2D7E),
+                    color = lidColor,
                     style = Stroke(width = 3.2f, cap = StrokeCap.Round)
                 )
 
@@ -295,7 +303,7 @@ private fun LashEyeMapPreviewCard(
                     val lashLen = h * 0.42f * normalized
                     val angleLean = (t - 0.5f) * 18f
                     drawLine(
-                        color = Color(0xFF471B30),
+                        color = primaryLashColor,
                         start = Offset(x, y),
                         end = Offset(x + angleLean, (y - lashLen).coerceAtLeast(4f)),
                         strokeWidth = 3.0f,
@@ -303,7 +311,7 @@ private fun LashEyeMapPreviewCard(
                     )
                     // Secondary wispy stroke
                     drawLine(
-                        color = Color(0xFF9C4D87).copy(alpha = 0.65f),
+                        color = wispyLashColor,
                         start = Offset(x + 5f, y + 1f),
                         end = Offset(x + 5f + angleLean * 1.1f, (y - lashLen * 0.85f).coerceAtLeast(6f)),
                         strokeWidth = 2.0f,
@@ -318,9 +326,9 @@ private fun LashEyeMapPreviewCard(
             ) {
                 zoneLengths.forEach { mm ->
                     Text(
-                        text = "${PersianFormatters.toPersianDigits(mm)}mm",
+                        text = "${PersianFormatters.toPersianDigits(mm)} م‌م",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF6B2D7E),
+                        color = palette.primary,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -763,10 +771,17 @@ fun extractTechnicalChipsForVisit(visit: VisitEntity): List<String> {
 
 @Composable
 private fun specialtyTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = EspressoPlumInk,
+    unfocusedTextColor = EspressoPlumInk,
+    cursorColor = VelvetMulberry,
     focusedContainerColor = IvoryCard,
     unfocusedContainerColor = IvoryCard,
     focusedBorderColor = VelvetMulberry,
     unfocusedBorderColor = RoseSandBorder,
     focusedLabelColor = VelvetMulberry,
-    unfocusedLabelColor = MauveTaupeText
+    unfocusedLabelColor = MauveTaupeText,
+    focusedPlaceholderColor = SoftMauveHint,
+    unfocusedPlaceholderColor = SoftMauveHint,
+    focusedSupportingTextColor = MauveTaupeText,
+    unfocusedSupportingTextColor = MauveTaupeText
 )

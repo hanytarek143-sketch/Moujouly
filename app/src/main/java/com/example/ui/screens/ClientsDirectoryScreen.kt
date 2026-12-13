@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -79,6 +80,7 @@ import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RoseSandBorder
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.SoftMauveHint
 import com.example.ui.theme.StudioMotionSpecs
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
@@ -208,10 +210,15 @@ fun ClientsDirectoryScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(20.dp),
                 colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = EspressoPlumInk,
+                    unfocusedTextColor = EspressoPlumInk,
+                    cursorColor = VelvetMulberry,
                     focusedContainerColor = IvoryCard,
                     unfocusedContainerColor = IvoryCard,
                     focusedBorderColor = VelvetMulberry,
-                    unfocusedBorderColor = RoseSandBorder
+                    unfocusedBorderColor = RoseSandBorder,
+                    focusedPlaceholderColor = SoftMauveHint,
+                    unfocusedPlaceholderColor = SoftMauveHint
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -292,7 +299,8 @@ fun ClientsDirectoryScreen(
                         Text(
                             text = if (clients.isEmpty()) "هنوز پرونده‌ای در دفتر واقعی ندارید" else "مشتری با این مشخصات پیدا نشد",
                             style = MaterialTheme.typography.titleMedium,
-                            color = EspressoPlumInk
+                            color = EspressoPlumInk,
+                            textAlign = TextAlign.Center
                         )
                         Text(
                             text = if (clients.isEmpty()) {
@@ -301,23 +309,29 @@ fun ClientsDirectoryScreen(
                                 "عبارت جستجو یا فیلتر انتخابی را تغییر دهید."
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MauveTaupeText
+                            color = MauveTaupeText,
+                            textAlign = TextAlign.Center
                         )
                         if (clients.isEmpty()) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = onAddClient,
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = VelvetMulberry)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = VelvetMulberry,
+                                        contentColor = Color.White
+                                    )
                                 ) {
-                                    Text("مشتری جدید")
+                                    Text("مشتری جدید", fontWeight = FontWeight.Bold)
                                 }
                                 if (!isDemoMode) {
                                     OutlinedButton(
                                         onClick = onEnterDemoMode,
-                                        shape = RoundedCornerShape(14.dp)
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, RoseSandBorder),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VelvetMulberry)
                                     ) {
-                                        Text("حالت دمو")
+                                        Text("حالت دمو", fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }

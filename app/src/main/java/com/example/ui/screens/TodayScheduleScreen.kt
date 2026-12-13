@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -65,6 +67,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -338,6 +341,7 @@ fun TodayScheduleScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StudioScheduleHeader(
     selectedDayOffset: Int,
@@ -430,10 +434,10 @@ private fun StudioScheduleHeader(
             }
         }
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
                 modifier = Modifier
@@ -849,7 +853,7 @@ private fun HeroSpotlightAppointmentCard(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AppointmentTimelineCard(
     item: AppointmentWithClient,
@@ -1024,9 +1028,9 @@ private fun AppointmentTimelineCard(
                 }
 
                 // Service category + Deposit / History pills
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ServiceCategoryPill(category = appt.serviceCategory)
                     if (hasUnappliedDeposit) {
@@ -1356,19 +1360,27 @@ private fun EmptyScheduleCard(onAddAppointment: () -> Unit) {
             Text(
                 text = "نوبتی در این فیلتر ثبت نشده",
                 style = MaterialTheme.typography.titleMedium,
-                color = EspressoPlumInk
+                color = EspressoPlumInk,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = "می‌توانید نوبت جدید اضافه کنید یا فیلتر بالا را روی «همه» بگذارید.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MauveTaupeText
+                color = MauveTaupeText,
+                textAlign = TextAlign.Center
             )
             Button(
                 onClick = onAddAppointment,
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = VelvetMulberry)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VelvetMulberry,
+                    contentColor = Color.White
+                )
             ) {
-                Text(text = "ثبت نوبت جدید")
+                Text(
+                    text = "ثبت نوبت جدید",
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

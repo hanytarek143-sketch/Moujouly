@@ -129,6 +129,7 @@ import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
+import com.example.ui.theme.SoftMauveHint
 import com.example.ui.theme.StudioMotionSpecs
 import com.example.ui.theme.VelvetCanopyCard
 import com.example.ui.theme.VelvetDockBg
@@ -140,6 +141,52 @@ import kotlinx.coroutines.launch
 
 private val nailShapes = listOf("بادامی متوسط", "بیضی کلاسیک", "مربعی نرم", "بادامی باریک", "کوتاه طبیعی")
 private val oxidantPresets = listOf("اکسیدان ۶٪ • ۱ به ۱.۵", "اکسیدان ۹٪ • ۱ به ۱.۵", "اکسیدان ۳٪ • ۱ به ۲", "اکسیدان ۶٪ • ۱ به ۱")
+
+internal fun resolveInitialServiceCategory(
+    workspace: FreshVisitWorkspace,
+    activeServices: List<String>
+): String {
+    val safeActive = activeServices.ifEmpty { listOf(ServiceCategory.NAIL) }
+    val linked = workspace.linkedAppointment
+    return when {
+        // An existing booked appointment ALWAYS preserves its own service category,
+        // even if that specialty was later disabled in «خدمات من».
+        linked != null -> linked.serviceCategory
+        workspace.initialServiceCategory in safeActive -> workspace.initialServiceCategory
+        else -> safeActive.first()
+    }
+}
+
+internal fun resolveActiveAppointmentForFreshVisit(
+    linkedAppointment: AppointmentEntity?,
+    allAppointments: List<AppointmentEntity>,
+    selectedClientId: Long?,
+    serviceCategory: String,
+    todayKey: String
+): AppointmentEntity? {
+    if (linkedAppointment != null) {
+        val fresh = allAppointments.firstOrNull { it.id == linkedAppointment.id } ?: linkedAppointment
+        return if (
+            fresh.clientId == selectedClientId &&
+            fresh.serviceCategory == serviceCategory &&
+            fresh.linkedVisitId == null &&
+            fresh.status != AppointmentStatus.COMPLETED &&
+            fresh.status != AppointmentStatus.CANCELED
+        ) {
+            fresh
+        } else {
+            null
+        }
+    }
+    if (selectedClientId == null) return null
+    return allAppointments.firstOrNull {
+        it.clientId == selectedClientId &&
+            it.dateKey == todayKey &&
+            it.serviceCategory == serviceCategory &&
+            it.linkedVisitId == null &&
+            (it.status == AppointmentStatus.IN_PROGRESS || it.status == AppointmentStatus.SCHEDULED)
+    }
+}
 
 /**
  * Signature choreographed studio experience: "برگهٔ تازه، مرجع قبلی"
@@ -190,13 +237,12 @@ fun FreshVisitStudioCanvas(
     val activeServices = remember(enabledServices) {
         enabledServices.ifEmpty { listOf(ServiceCategory.NAIL) }
     }
+    val lockedAppointment = workspace.linkedAppointment
     var serviceCategory by rememberSaveable(workspace.submissionKey) {
-        mutableStateOf(
-            workspace.initialServiceCategory.takeIf { it in activeServices } ?: activeServices.first()
-        )
+        mutableStateOf(resolveInitialServiceCategory(workspace, activeServices))
     }
-    LaunchedEffect(activeServices) {
-        if (serviceCategory !in activeServices) {
+    LaunchedEffect(activeServices, lockedAppointment?.id) {
+        if (lockedAppointment == null && serviceCategory !in activeServices) {
             serviceCategory = activeServices.first()
         }
     }
@@ -206,27 +252,16 @@ fun FreshVisitStudioCanvas(
         clients.firstOrNull { it.id == selectedClientId }
     }
 
-    // Resolve active appointment strictly for matching client + SAME service category + uncompleted
-    val activeAppointment = remember(workspace.linkedAppointment, allAppointments, selectedClientId, serviceCategory, todayKey) {
-        val explicit = workspace.linkedAppointment?.let { linked ->
-            allAppointments.firstOrNull { it.id == linked.id } ?: linked
-        }
-        when {
-            explicit != null &&
-                explicit.clientId == selectedClientId &&
-                explicit.serviceCategory == serviceCategory &&
-                explicit.linkedVisitId == null -> explicit
-            selectedClientId != null -> {
-                allAppointments.firstOrNull {
-                    it.clientId == selectedClientId &&
-                        it.dateKey == todayKey &&
-                        it.serviceCategory == serviceCategory &&
-                        it.linkedVisitId == null &&
-                        (it.status == AppointmentStatus.IN_PROGRESS || it.status == AppointmentStatus.SCHEDULED)
-                }
-            }
-            else -> null
-        }
+    // Resolve active appointment strictly: when opened from a specific appointment, stay pinned to THAT id
+    // and NEVER silently hijack a different same-day appointment of the same client.
+    val activeAppointment = remember(lockedAppointment, allAppointments, selectedClientId, serviceCategory, todayKey) {
+        resolveActiveAppointmentForFreshVisit(
+            linkedAppointment = lockedAppointment,
+            allAppointments = allAppointments,
+            selectedClientId = selectedClientId,
+            serviceCategory = serviceCategory,
+            todayKey = todayKey
+        )
     }
 
     val unappliedDeposit = remember(activeAppointment) {
@@ -414,10 +449,15 @@ fun FreshVisitStudioCanvas(
         serviceTitle.isNotBlank() &&
         parsedTotal > 0L
 
+    val canopyPalette = LocalMojoliPalette.current
+    val canopyBrush = remember(canopyPalette) {
+        Brush.verticalGradient(colors = listOf(canopyPalette.dockBg, canopyPalette.dockMid))
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(VelvetDockBg)
+            .background(canopyBrush)
     ) {
         Column(
             modifier = Modifier
@@ -434,7 +474,7 @@ fun FreshVisitStudioCanvas(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.12f)
+                    color = Color.White.copy(alpha = 0.14f)
                 ) {
                     IconButton(
                         onClick = onDismiss,
@@ -451,7 +491,7 @@ fun FreshVisitStudioCanvas(
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = if (workspace.startedFromPriorSession) "از جلسهٔ قبلی → برگهٔ تازه" else "ثبت مراجعهٔ تازه",
+                        text = if (workspace.startedFromPriorSession) "از جلسهٔ قبلی ← برگهٔ تازه" else "ثبت مراجعهٔ تازه",
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White,
                         fontWeight = FontWeight.Bold
@@ -504,8 +544,69 @@ fun FreshVisitStudioCanvas(
                     }
                 }
 
-                // Service Category Morphing Switcher — strictly filtered by enabledServices
-                if (activeServices.size > 1) {
+                // Service Category Strip:
+                // - When opened from a booked appointment, stay pinned to THAT appointment's exact service
+                //   so its deposit & completion binding can never drift (even if disabled in «خدمات من»).
+                // - For unlinked/new visits, strictly show only the specialist's activeServices.
+                if (lockedAppointment != null) {
+                    val lockedSpec = ServiceCatalog.specFor(serviceCategory)
+                    val isDisabledNow = serviceCategory !in activeServices
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 6.dp)
+                            .testTag("fresh_locked_appointment_service_banner"),
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.White.copy(alpha = 0.11f),
+                        border = BorderStroke(0.9.dp, ChampagneGoldContainer.copy(alpha = 0.34f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = lockedSpec.icon,
+                                    contentDescription = null,
+                                    tint = ChampagneGoldContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "متصل به نوبت ${lockedSpec.title} • ساعت ${PersianFormatters.toPersianDigits(lockedAppointment.timeSlot)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isDisabledNow) {
+                                        Text(
+                                            text = "این نوبت پیش از غیرفعال‌کردن این خدمت ثبت شده بود",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RosePetalContainer.copy(alpha = 0.86f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "متصل به نوبت انتخاب‌شده",
+                                tint = ChampagneGoldContainer.copy(alpha = 0.88f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                } else if (activeServices.size > 1) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1217,19 +1318,24 @@ private fun PriorReferenceCanopyCard(
         }
     }
 
+    val ribbonShape = remember { RoundedCornerShape(26.dp) }
+    val ribbonPhotoShape = remember { RoundedCornerShape(18.dp) }
+
     with(sharedTransitionScope) {
         val ribbonSharedMod = if (sharedRefKey == null || reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "ref_card_$sharedRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
+            enter = fadeIn(tween(190)),
+            exit = fadeOut(tween(150)),
             boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
             resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-            clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(26.dp))
+            clipInOverlayDuringTransition = OverlayClip(ribbonShape)
         )
         val photoSharedMod = if (sharedRefKey == null || !shareInnerElements || reduceMotion) Modifier else Modifier.sharedElement(
             state = rememberSharedContentState(key = "ref_photo_$sharedRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
             boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
-            clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(18.dp))
+            clipInOverlayDuringTransition = OverlayClip(ribbonPhotoShape)
         )
         val titleSharedMod = if (sharedRefKey == null || !shareInnerElements || reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "ref_title_$sharedRefKey"),
@@ -1242,7 +1348,7 @@ private fun PriorReferenceCanopyCard(
                 .fillMaxWidth()
                 .then(ribbonSharedMod)
                 .testTag("prior_reference_card"),
-            shape = RoundedCornerShape(26.dp),
+            shape = ribbonShape,
             color = VelvetCanopyCard,
             border = BorderStroke(1.dp, ChampagneGoldContainer.copy(alpha = 0.34f))
         ) {
@@ -1435,20 +1541,23 @@ private fun NoPriorReferenceCanopyCard(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope
 ) {
+    val emptyRibbonShape = remember { RoundedCornerShape(24.dp) }
     with(sharedTransitionScope) {
         val ribbonSharedMod = if (sharedRefKey == null || reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "ref_card_$sharedRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
+            enter = fadeIn(tween(190)),
+            exit = fadeOut(tween(150)),
             boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
             resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-            clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(24.dp))
+            clipInOverlayDuringTransition = OverlayClip(emptyRibbonShape)
         )
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(ribbonSharedMod)
                 .testTag("no_prior_reference_card"),
-            shape = RoundedCornerShape(24.dp),
+            shape = emptyRibbonShape,
             color = Color.White.copy(alpha = 0.09f),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
         ) {
@@ -1945,10 +2054,17 @@ private fun SummaryAmountRow(
 
 @Composable
 private fun freshTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = EspressoPlumInk,
+    unfocusedTextColor = EspressoPlumInk,
+    cursorColor = VelvetMulberry,
     focusedContainerColor = IvoryCard,
     unfocusedContainerColor = IvoryCard,
     focusedBorderColor = VelvetMulberry,
     unfocusedBorderColor = RoseSandBorder,
     focusedLabelColor = VelvetMulberry,
-    unfocusedLabelColor = MauveTaupeText
+    unfocusedLabelColor = MauveTaupeText,
+    focusedPlaceholderColor = SoftMauveHint,
+    unfocusedPlaceholderColor = SoftMauveHint,
+    focusedSupportingTextColor = MauveTaupeText,
+    unfocusedSupportingTextColor = MauveTaupeText
 )

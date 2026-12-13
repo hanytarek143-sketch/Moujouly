@@ -382,14 +382,16 @@ class RozetViewModel(
         val currentProfile = _appStage.value as? AppStage.ClientProfile
         val activeServices = _enabledServices.value.ifEmpty { listOf(ServiceCategory.NAIL) }
         val resolvedCategory = when {
+            // An existing booked appointment MUST always open in its own service category and keep its binding,
+            // even if that service was later disabled in «خدمات من».
+            linkedAppointment != null -> linkedAppointment.serviceCategory
             serviceCategory != null && serviceCategory in activeServices -> serviceCategory
-            linkedAppointment != null && linkedAppointment.serviceCategory in activeServices -> linkedAppointment.serviceCategory
             else -> activeServices.first()
         }
         val workspace = FreshVisitWorkspace(
             submissionKey = UUID.randomUUID().toString(),
             initialClientId = clientId ?: linkedAppointment?.clientId,
-            linkedAppointment = linkedAppointment?.takeIf { it.serviceCategory == resolvedCategory },
+            linkedAppointment = linkedAppointment,
             initialServiceCategory = resolvedCategory,
             startedFromPriorSession = startedFromPriorSession,
             sharedReferenceKey = sharedReferenceKey,

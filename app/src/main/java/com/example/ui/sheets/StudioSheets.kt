@@ -65,6 +65,7 @@ import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.RoseSandBorder
 import com.example.ui.theme.SilkPorcelain
+import com.example.ui.theme.SoftMauveHint
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
@@ -328,7 +329,12 @@ fun NewAppointmentBottomSheet(
                     .height(54.dp)
                     .testTag("save_appointment_submit_button"),
                 shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = VelvetMulberry)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VelvetMulberry,
+                    contentColor = Color.White,
+                    disabledContainerColor = RoseSandBorder,
+                    disabledContentColor = MauveTaupeText
+                )
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(
@@ -559,7 +565,12 @@ fun NewClientBottomSheet(
                     .height(54.dp)
                     .testTag("save_client_submit_button"),
                 shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = VelvetMulberry)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VelvetMulberry,
+                    contentColor = Color.White,
+                    disabledContainerColor = RoseSandBorder,
+                    disabledContentColor = MauveTaupeText
+                )
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(
@@ -598,10 +609,17 @@ private fun SheetSectionTitle(title: String) {
 
 @Composable
 private fun rozetTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = EspressoPlumInk,
+    unfocusedTextColor = EspressoPlumInk,
+    cursorColor = VelvetMulberry,
     focusedContainerColor = IvoryCard,
     unfocusedContainerColor = IvoryCard,
     focusedBorderColor = VelvetMulberry,
     unfocusedBorderColor = RoseSandBorder,
     focusedLabelColor = VelvetMulberry,
-    unfocusedLabelColor = MauveTaupeText
+    unfocusedLabelColor = MauveTaupeText,
+    focusedPlaceholderColor = SoftMauveHint,
+    unfocusedPlaceholderColor = SoftMauveHint,
+    focusedSupportingTextColor = MauveTaupeText,
+    unfocusedSupportingTextColor = MauveTaupeText
 )

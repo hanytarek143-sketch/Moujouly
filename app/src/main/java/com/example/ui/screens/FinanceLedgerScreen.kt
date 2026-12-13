@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -214,7 +215,8 @@ fun FinanceLedgerScreen(
                         Surface(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(16.dp),
-                            color = Color.White.copy(alpha = 0.10f)
+                            color = Color.White.copy(alpha = 0.11f),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f))
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -236,8 +238,9 @@ fun FinanceLedgerScreen(
                         Surface(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(16.dp),
-                            color = if (totalUnpaid > 0L) CoralAlert.copy(alpha = 0.25f)
-                            else SageGreen.copy(alpha = 0.22f)
+                            color = if (totalUnpaid > 0L) CoralAlert.copy(alpha = 0.28f)
+                            else SageGreen.copy(alpha = 0.25f),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f))
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -311,7 +314,7 @@ fun FinanceLedgerScreen(
                                     .clickable {
                                         onOpenClientProfile(dep.appointment.clientId, "deposit_${dep.appointment.id}")
                                     }
-                                    .padding(vertical = 4.dp),
+                                    .padding(horizontal = 4.dp, vertical = 7.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -442,12 +445,14 @@ fun FinanceLedgerScreen(
                         Text(
                             text = "هنوز دریافتی در این بخش ثبت نشده است",
                             style = MaterialTheme.typography.titleSmall,
-                            color = EspressoPlumInk
+                            color = EspressoPlumInk,
+                            textAlign = TextAlign.Center
                         )
                         Text(
                             text = "بیعانه‌ها در تاریخ دریافت و پرداختی‌های مراجعه در تاریخ انجام خدمت اینجا ثبت می‌شوند.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MauveTaupeText
+                            color = MauveTaupeText,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }

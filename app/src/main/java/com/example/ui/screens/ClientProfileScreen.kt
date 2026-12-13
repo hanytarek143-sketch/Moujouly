@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -147,14 +148,18 @@ fun ClientProfileScreen(
         enabledServices.ifEmpty { listOf(ServiceCategory.NAIL) }
     }
     val todayKey = remember { PersianFormatters.todayDateKey() }
-    val todayAppointment = remember(detail.appointments, todayKey) {
-        detail.activeAppointmentForToday(todayKey)
+    val todayActiveAppointments = remember(detail.appointments, todayKey) {
+        detail.activeAppointmentsForToday(todayKey)
+    }
+    val disabledServiceTodayAppointments = remember(todayActiveAppointments, activeServices) {
+        todayActiveAppointments.filter { it.serviceCategory !in activeServices }
     }
 
     // Active service focus strictly constrained to the specialist's currently enabled services
-    var focusedService by remember(client.id, todayAppointment?.id, activeServices) {
+    var focusedService by remember(client.id, todayActiveAppointments, activeServices) {
         val preferred = when {
-            todayAppointment != null && todayAppointment.serviceCategory in activeServices -> todayAppointment.serviceCategory
+            todayActiveAppointments.firstOrNull { it.serviceCategory in activeServices } != null ->
+                todayActiveAppointments.first { it.serviceCategory in activeServices }.serviceCategory
             detail.visits.firstOrNull { it.serviceCategory in activeServices } != null ->
                 detail.visits.first { it.serviceCategory in activeServices }.serviceCategory
             else -> activeServices.first()
@@ -165,12 +170,8 @@ fun ClientProfileScreen(
     val lastSameServiceVisit = remember(detail.visits, focusedService) {
         detail.latestCompletedVisitFor(focusedService)
     }
-    val matchingAppointment = remember(todayAppointment, focusedService) {
-        if (todayAppointment != null && todayAppointment.serviceCategory == focusedService) {
-            todayAppointment
-        } else {
-            null
-        }
+    val matchingAppointment = remember(todayActiveAppointments, focusedService) {
+        todayActiveAppointments.firstOrNull { it.serviceCategory == focusedService }
     }
     val hasAllergy = client.allergyNote.isNotBlank() && client.allergyNote != "حساسیت ندارد"
 
@@ -436,6 +437,98 @@ fun ClientProfileScreen(
                                 }
                             }
                         }
+                        }
+                    }
+                }
+            }
+
+            // Previously booked open appointment(s) for a service later disabled in «خدمات من»
+            if (disabledServiceTodayAppointments.isNotEmpty()) {
+                items(
+                    items = disabledServiceTodayAppointments,
+                    key = { "open_disabled_appt_${it.id}" },
+                    contentType = { "disabled_appt_banner" }
+                ) { openAppt ->
+                    val refVisitForAppt = remember(detail.visits, openAppt.serviceCategory) {
+                        detail.latestCompletedVisitFor(openAppt.serviceCategory)
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_disabled_service_appt_${openAppt.id}"),
+                        shape = RoundedCornerShape(22.dp),
+                        color = ChampagneGoldContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.38f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(15.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ServiceCategoryPill(category = openAppt.serviceCategory)
+                                    Text(
+                                        text = "نوبت باز امروز • ${PersianFormatters.toPersianDigits(openAppt.timeSlot)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = OnChampagneGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (openAppt.depositAmount > 0L && openAppt.depositAppliedVisitId == null) {
+                                    StatusPill(
+                                        text = "بیعانه ${PersianFormatters.formatNumber(openAppt.depositAmount)}",
+                                        containerColor = IvoryCard,
+                                        contentColor = OnChampagneGold,
+                                        icon = Icons.Rounded.Payments
+                                    )
+                                }
+                            }
+                            Text(
+                                text = openAppt.serviceTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = EspressoPlumInk,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Button(
+                                onClick = {
+                                    onStartFromPriorSession(
+                                        openAppt.serviceCategory,
+                                        openAppt,
+                                        "open_appt_${openAppt.id}",
+                                        refVisitForAppt?.id
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("profile_complete_disabled_appt_${openAppt.id}"),
+                                shape = RoundedCornerShape(15.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = VelvetMulberry,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.TaskAlt,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "تکمیل و ثبت برگهٔ تازهٔ این نوبت",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -812,12 +905,14 @@ fun ClientProfileScreen(
                             Text(
                                 text = "این مشتری هنوز سابقهٔ مراجعه‌ای ندارد",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = EspressoPlumInk
+                                color = EspressoPlumInk,
+                                textAlign = TextAlign.Center
                             )
                             Text(
                                 text = "با دکمهٔ پایین می‌توانید اولین مراجعه را ثبت کنید تا سوابق و عکس‌ها از همین‌جا محفوظ بمانند.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MauveTaupeText
+                                color = MauveTaupeText,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -831,10 +926,8 @@ fun ClientProfileScreen(
                 ) { index, visit ->
                     val visitNumber = totalVisits - index
                     val historyRefKey = "history_${visit.id}"
-                    val apptForVisitCategory = if (todayAppointment?.serviceCategory == visit.serviceCategory) {
-                        todayAppointment
-                    } else {
-                        null
+                    val apptForVisitCategory = todayActiveAppointments.firstOrNull {
+                        it.serviceCategory == visit.serviceCategory
                     }
                     VisitHistoryCard(
                         visit = visit,

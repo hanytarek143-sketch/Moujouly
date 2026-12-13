@@ -51,11 +51,15 @@ data class ClientDetail(
     fun latestCompletedVisitFor(category: String): VisitEntity? =
         visits.firstOrNull { it.isCompleted && it.serviceCategory == category }
 
-    fun activeAppointmentForToday(todayKey: String): AppointmentEntity? =
-        appointments.firstOrNull {
+    fun activeAppointmentsForToday(todayKey: String): List<AppointmentEntity> =
+        appointments.filter {
             it.dateKey == todayKey &&
+                it.linkedVisitId == null &&
                 (it.status == AppointmentStatus.IN_PROGRESS || it.status == AppointmentStatus.SCHEDULED)
         }
+
+    fun activeAppointmentForToday(todayKey: String): AppointmentEntity? =
+        activeAppointmentsForToday(todayKey).firstOrNull()
 }
 
 data class PaymentWithClient(

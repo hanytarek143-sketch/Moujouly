@@ -20,6 +20,8 @@ import com.example.ui.RozetViewModel
 import com.example.ui.StudioSheet
 import com.example.ui.components.StudioTab
 import com.example.ui.components.extractTechnicalChipsForVisit
+import com.example.ui.screens.resolveActiveAppointmentForFreshVisit
+import com.example.ui.screens.resolveInitialServiceCategory
 import com.example.ui.theme.MojoliThemePreset
 import com.example.util.PersianFormatters
 import com.example.util.PrivatePhotoStorage
@@ -1142,6 +1144,231 @@ class RozetJourneyUnitTest {
         )
         assertEquals(MojoliThemePreset.PEACH_CORAL, vm2.selectedTheme.value)
         assertEquals(listOf(ServiceCategory.NAIL, ServiceCategory.LASH), vm2.enabledServices.value)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun disabledServiceAppointment_opensOriginalServiceAndId_appliesDepositOnce_andLeavesSameDayEnabledAppointmentUntouched() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        try {
+            runTest(dispatcher) {
+                val dao = InMemoryRozetDao()
+                val repo = RozetRepository(dao, computationDispatcher = dispatcher)
+                val store = InMemoryProfessionStore(
+                    initialCompleted = true,
+                    initialServices = listOf(ServiceCategory.NAIL, ServiceCategory.LASH)
+                )
+                val vm = RozetViewModel(
+                    realRepository = repo,
+                    professionStore = store,
+                    createIsolatedDemoDb = { error("Not needed in this test") }
+                )
+
+                val collectorJobs = listOf(
+                    backgroundScope.launch { vm.allClients.collect {} },
+                    backgroundScope.launch { vm.allAppointments.collect {} },
+                    backgroundScope.launch { vm.allVisits.collect {} },
+                    backgroundScope.launch { vm.paymentsWithClients.collect {} }
+                )
+                advanceUntilIdle()
+
+                val todayKey = PersianFormatters.todayDateKey()
+                val todayJalali = PersianFormatters.jalaliDateWithYear(0)
+                val twoDaysAgoKey = PersianFormatters.offsetDateKey(-2)
+                val twoDaysAgoJalali = PersianFormatters.jalaliDateWithYear(-2)
+
+                val clientId = repo.addClient(
+                    fullName = "مهتا رضایی",
+                    phone = "۰۹۱۲۱۱۱۹۹۸۸",
+                    preferredStyle = "لمینت طبیعی و اکستنشن اسپایکی",
+                    nailShape = "بادامی",
+                    formulaNotes = "رابر بیس شیری",
+                    hairFormulaNotes = "",
+                    allergyNote = "",
+                    isVip = true
+                )
+
+                // 1. Book a NAIL appointment for today with 200,000 deposit (received 2 days ago)
+                val nailApptId = repo.addAppointment(
+                    clientId = clientId,
+                    dateKey = todayKey,
+                    jalaliDateLabel = todayJalali,
+                    timeSlot = "11:00",
+                    serviceCategory = ServiceCategory.NAIL,
+                    serviceTitle = "ترمیم لمینت ناخن",
+                    estimatedPrice = 700_000L,
+                    depositAmount = 200_000L,
+                    depositMethod = PaymentMethod.CARD_TRANSFER,
+                    note = "بیعانه ناخن",
+                    depositReceivedDateKey = twoDaysAgoKey,
+                    depositReceivedJalaliLabel = twoDaysAgoJalali
+                )
+
+                // 2. Book a LASH appointment for the SAME client on the SAME day with 150,000 deposit (received today)
+                val lashApptId = repo.addAppointment(
+                    clientId = clientId,
+                    dateKey = todayKey,
+                    jalaliDateLabel = todayJalali,
+                    timeSlot = "15:00",
+                    serviceCategory = ServiceCategory.LASH,
+                    serviceTitle = "اکستنشن اسپایکی",
+                    estimatedPrice = 900_000L,
+                    depositAmount = 150_000L,
+                    depositMethod = PaymentMethod.CARD_POS,
+                    note = "بیعانه مژه",
+                    depositReceivedDateKey = todayKey,
+                    depositReceivedJalaliLabel = todayJalali
+                )
+                advanceUntilIdle()
+
+                val nailApptBefore = dao.getAppointmentById(nailApptId)!!
+                val lashApptBefore = dao.getAppointmentById(lashApptId)!!
+
+                // Today's revenue before visit completion = 150,000 (LASH deposit received today)
+                val todayRevenueBefore = repo.paymentsWithClients.first()
+                    .filter { it.payment.dateKey == todayKey }
+                    .sumOf { it.payment.amount }
+                assertEquals(150_000L, todayRevenueBefore)
+
+                // ClientDetail reports BOTH active appointments for today cleanly
+                val detailBefore = repo.observeClientDetail(clientId).first()!!
+                assertEquals(
+                    listOf(nailApptId, lashApptId),
+                    detailBefore.activeAppointmentsForToday(todayKey).map { it.id }
+                )
+
+                // 3. Disable NAIL in «خدمات من», keeping ONLY LASH active
+                vm.saveSelectedServices(listOf(ServiceCategory.LASH), fromOnboarding = false)
+                assertEquals(listOf(ServiceCategory.LASH), vm.enabledServices.value)
+
+                // 4. Open the existing NAIL appointment from Today -> MUST stay bound to NAIL & nailApptId!
+                vm.openFreshVisitWorkspace(
+                    clientId = clientId,
+                    linkedAppointment = nailApptBefore,
+                    serviceCategory = nailApptBefore.serviceCategory
+                )
+                val nailStage = vm.appStage.value as AppStage.FreshVisit
+                assertEquals(ServiceCategory.NAIL, nailStage.workspace.initialServiceCategory)
+                assertEquals(nailApptId, nailStage.workspace.linkedAppointment?.id)
+
+                // UI resolution helpers must also strictly preserve NAIL & nailApptId (never fall back to LASH!)
+                assertEquals(
+                    ServiceCategory.NAIL,
+                    resolveInitialServiceCategory(nailStage.workspace, vm.enabledServices.value)
+                )
+                val resolvedAppt = resolveActiveAppointmentForFreshVisit(
+                    linkedAppointment = nailStage.workspace.linkedAppointment,
+                    allAppointments = listOf(nailApptBefore, lashApptBefore),
+                    selectedClientId = clientId,
+                    serviceCategory = ServiceCategory.NAIL,
+                    todayKey = todayKey
+                )
+                assertEquals(nailApptId, resolvedAppt?.id)
+
+                // 5. Submit the NAIL visit: total 700,000, deposit 200,000 applied once, paidToday 500,000
+                vm.submitFreshVisit(
+                    FreshVisitSubmission(
+                        submissionKey = nailStage.workspace.submissionKey,
+                        clientId = clientId,
+                        appointmentId = nailApptId,
+                        serviceCategory = ServiceCategory.NAIL,
+                        serviceTitle = "ترمیم لمینت ناخن",
+                        nailShape = "بادامی",
+                        nailBaseMaterial = "رابر بیس شیری",
+                        totalPrice = 700_000L,
+                        paidToday = 500_000L,
+                        paymentMethod = PaymentMethod.CARD_POS
+                    )
+                )
+                advanceUntilIdle()
+
+                // Verify NAIL visit & deposit applied strictly ONCE
+                val detailAfter = repo.observeClientDetail(clientId).first()!!
+                assertEquals(1, detailAfter.visits.size)
+                val nailVisit = detailAfter.visits.first()
+                assertEquals(ServiceCategory.NAIL, nailVisit.serviceCategory)
+                assertEquals(nailApptId, nailVisit.appointmentId)
+                assertEquals(200_000L, nailVisit.depositApplied)
+                assertEquals(700_000L, nailVisit.paidAmount)
+                assertEquals(PaymentStatus.PAID, nailVisit.paymentStatus)
+
+                // Verify strictly nailAppt is completed while same-day lashAppt is 100% untouched
+                val nailApptAfter = dao.getAppointmentById(nailApptId)!!
+                assertEquals(AppointmentStatus.COMPLETED, nailApptAfter.status)
+                assertEquals(nailVisit.id, nailApptAfter.linkedVisitId)
+                assertEquals(nailVisit.id, nailApptAfter.depositAppliedVisitId)
+
+                val lashApptAfter = dao.getAppointmentById(lashApptId)!!
+                assertEquals(AppointmentStatus.SCHEDULED, lashApptAfter.status)
+                assertNull(lashApptAfter.linkedVisitId)
+                assertNull(lashApptAfter.depositAppliedVisitId)
+                assertEquals(150_000L, lashApptAfter.depositAmount)
+
+                // Pending deposits now contains strictly lashAppt, NOT nailAppt
+                val pendingDepositApptIds = repo.pendingDeposits.first().map { it.appointment.id }
+                assertEquals(listOf(lashApptId), pendingDepositApptIds)
+                assertEquals(
+                    listOf(lashApptId),
+                    detailAfter.activeAppointmentsForToday(todayKey).map { it.id }
+                )
+
+                // Today's cash revenue increased strictly by 500,000 (150k lash deposit + 500k nail balance = 650k)
+                // and twoDaysAgoKey retains strictly the 200k nail deposit
+                val paymentsAfter = repo.paymentsWithClients.first()
+                assertEquals(
+                    todayRevenueBefore + 500_000L,
+                    paymentsAfter.filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
+                )
+                assertEquals(
+                    200_000L,
+                    paymentsAfter.filter { it.payment.dateKey == twoDaysAgoKey }.sumOf { it.payment.amount }
+                )
+
+                // Re-submitting against nailApptId even with a new submissionKey must NEVER double-count
+                val retryVisitId = repo.recordVisitAndPayment(
+                    FreshVisitSubmission(
+                        submissionKey = "disabled-nail-retry-different-key",
+                        clientId = clientId,
+                        appointmentId = nailApptId,
+                        serviceCategory = ServiceCategory.NAIL,
+                        serviceTitle = "ترمیم لمینت ناخن",
+                        totalPrice = 700_000L,
+                        paidToday = 500_000L,
+                        paymentMethod = PaymentMethod.CARD_POS
+                    )
+                )
+                assertEquals(nailVisit.id, retryVisitId)
+                assertEquals(1, repo.allVisits.first().size)
+
+                // 6. Opening a NEW / unlinked walk-in Fresh Visit form STILL hides disabled NAIL and clamps to LASH
+                vm.openFreshVisitWorkspace(
+                    clientId = clientId,
+                    linkedAppointment = null,
+                    serviceCategory = ServiceCategory.NAIL
+                )
+                val walkInStage = vm.appStage.value as AppStage.FreshVisit
+                assertEquals(ServiceCategory.LASH, walkInStage.workspace.initialServiceCategory)
+                assertNull(walkInStage.workspace.linkedAppointment)
+                assertEquals(
+                    ServiceCategory.LASH,
+                    resolveInitialServiceCategory(walkInStage.workspace, vm.enabledServices.value)
+                )
+                val walkInMatchedAppt = resolveActiveAppointmentForFreshVisit(
+                    linkedAppointment = null,
+                    allAppointments = listOf(nailApptAfter, lashApptAfter),
+                    selectedClientId = clientId,
+                    serviceCategory = ServiceCategory.LASH,
+                    todayKey = todayKey
+                )
+                assertEquals(lashApptId, walkInMatchedAppt?.id)
+
+                collectorJobs.forEach { it.cancel() }
+                advanceUntilIdle()
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     /**
