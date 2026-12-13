@@ -70,6 +70,7 @@ import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
+import com.example.ui.components.isolateHorizontalRowFromPager
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.EspressoPlumInk
@@ -237,7 +238,10 @@ fun ClientsDirectoryScreen(
         }
 
         item(key = "filter_chips") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.isolateHorizontalRowFromPager()
+            ) {
                 items(ClientFilter.entries) { filter ->
                     StudioFilterChip(
                         label = filter.label,
@@ -268,7 +272,10 @@ fun ClientsDirectoryScreen(
                             color = MauveTaupeText
                         )
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.isolateHorizontalRowFromPager()
+                    ) {
                         items(recentLookbook, key = { it.id }) { visit ->
                             val ownerName = clientNamesById[visit.clientId] ?: "مشتری"
                             LookbookPreviewTile(

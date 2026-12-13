@@ -21,10 +21,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -33,15 +37,33 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.util.PersianFormatters
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.abs
 import com.example.data.local.PaymentMethod
 import com.example.data.local.RozetDatabase
 import com.example.data.preferences.SharedPreferencesProfessionStore
@@ -116,15 +138,92 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     val appStage by viewModel.appStage.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val isQuickMenuOpen by viewModel.isQuickMenuOpen.collectAsStateWithLifecycle()
+    val isCalendarSheetOpen by viewModel.isCalendarSheetOpen.collectAsStateWithLifecycle()
+    val isMainTabSwipeEnabled by viewModel.isMainTabSwipeEnabled.collectAsStateWithLifecycle()
+    val todayDateKey by viewModel.todayDateKey.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
-    // Hoisted persistent scroll states above AnimatedContent(appStage) so returning from
+    // Refresh "today" cleanly on resume and across midnight without shifting any user-selected date
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshTodayIfNeeded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(todayDateKey) {
+        delay(PersianFormatters.millisUntilNextLocalMidnight())
+        viewModel.refreshTodayIfNeeded()
+    }
+
+    // Hoisted persistent scroll states & pager state above AnimatedContent(appStage) so returning from
     // ClientProfile -> Today/Clients/Finance or FreshVisit -> ClientProfile lands back on
-    // the EXACT card at its EXACT scroll offset for seamless bidirectional shared-element morphs!
+    // the EXACT tab & EXACT scroll offset for seamless bidirectional shared-element morphs!
     val todayListState = remember(isDemoMode) { LazyListState() }
     val clientsListState = remember(isDemoMode) { LazyListState() }
     val financeListState = remember(isDemoMode) { LazyListState() }
     val profileListStates = remember(isDemoMode) { mutableMapOf<Long, LazyListState>() }
+
+    val pagerState = rememberPagerState(
+        initialPage = selectedTab.ordinal,
+        pageCount = { StudioTab.entries.size }
+    )
+    val latestSelectedTab by rememberUpdatedState(selectedTab)
+    val latestSwipeEnabled by rememberUpdatedState(isMainTabSwipeEnabled)
+    var isProgrammaticTabScroll by remember { mutableStateOf(false) }
+
+    // Sync ViewModel tab -> HorizontalPager (tab taps, Back-to-Today, demo mode reset)
+    LaunchedEffect(selectedTab, appStage, reduceMotion) {
+        if (appStage !is AppStage.MainTabs) return@LaunchedEffect
+        val targetIndex = selectedTab.ordinal
+        if (pagerState.currentPage != targetIndex || pagerState.currentPageOffsetFraction != 0f) {
+            isProgrammaticTabScroll = true
+            try {
+                if (reduceMotion) {
+                    pagerState.scrollToPage(targetIndex)
+                } else {
+                    pagerState.animateScrollToPage(
+                        page = targetIndex,
+                        animationSpec = StudioMotionSpecs.pagerTabSnapSpec(reduceMotion = false)
+                    )
+                }
+            } finally {
+                isProgrammaticTabScroll = false
+            }
+        }
+    }
+
+    // Sync HorizontalPager settled page -> ViewModel tab (manual horizontal swipes & interrupted gestures)
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { (inProgress, settledPage) ->
+                if (!inProgress && latestSwipeEnabled) {
+                    val settledTab = StudioTab.entries[settledPage.coerceIn(0, StudioTab.entries.lastIndex)]
+                    if (settledTab != latestSelectedTab) {
+                        viewModel.selectTab(settledTab)
+                    }
+                }
+            }
+    }
+
+    // Edge-Back gesture guard: if a touch starts inside Android's left/right system Back gesture edge,
+    // never let HorizontalPager capture it so system Back gestures never accidentally switch tabs.
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val systemGestureInsets = WindowInsets.systemGestures
+    val leftBackEdgePx = maxOf(
+        systemGestureInsets.getLeft(density, layoutDirection).toFloat(),
+        with(density) { 24.dp.toPx() }
+    )
+    val rightBackEdgePx = maxOf(
+        systemGestureInsets.getRight(density, layoutDirection).toFloat(),
+        with(density) { 24.dp.toPx() }
+    )
+    var isEdgeBackTouchActive by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -142,9 +241,10 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         return
     }
 
-    // Natural Android Back behavior on MainTabs: dismisses menu or returns smoothly to Today tab
+    // Natural Android Back behavior on MainTabs: dismisses calendar/menu or returns smoothly to Today tab
     BackHandler(
-        enabled = appStage is AppStage.MainTabs && (isQuickMenuOpen || selectedTab != StudioTab.TODAY)
+        enabled = appStage is AppStage.MainTabs &&
+            (isCalendarSheetOpen || isQuickMenuOpen || selectedTab != StudioTab.TODAY)
     ) {
         viewModel.handleMainTabsBack()
     }
@@ -171,44 +271,80 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
 
                 when (stage) {
                     AppStage.MainTabs -> {
-                        AnimatedContent(
-                            targetState = selectedTab,
-                            transitionSpec = {
-                                StudioMotionSpecs.tabTransitionSpec(
-                                    initialTab = initialState,
-                                    targetTab = targetState,
-                                    reduceMotion = reduceMotion
-                                )
-                            },
-                            label = "mojoli_main_tabs"
-                        ) { tab ->
-                            when (tab) {
-                                StudioTab.TODAY -> TodayTabHost(
-                                    viewModel = viewModel,
-                                    isDemoMode = isDemoMode,
-                                    reduceMotion = reduceMotion,
-                                    listState = todayListState,
-                                    sharedTransitionScope = sharedScope,
-                                    animatedVisibilityScope = stageAnimatedScope
-                                )
+                        HorizontalPager(
+                            state = pagerState,
+                            beyondViewportPageCount = 2,
+                            userScrollEnabled = isMainTabSwipeEnabled && !isEdgeBackTouchActive,
+                            key = { StudioTab.entries[it].name },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(leftBackEdgePx, rightBackEdgePx) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            val activeChanges = event.changes.filter { it.pressed }
+                                            if (activeChanges.isEmpty()) {
+                                                if (isEdgeBackTouchActive) {
+                                                    isEdgeBackTouchActive = false
+                                                }
+                                            } else if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                                val downX = activeChanges.first().position.x
+                                                val width = size.width.toFloat()
+                                                isEdgeBackTouchActive =
+                                                    downX < leftBackEdgePx || downX > (width - rightBackEdgePx)
+                                            }
+                                        }
+                                    }
+                                }
+                                .testTag("main_tabs_horizontal_pager")
+                        ) { pageIndex ->
+                            val tab = StudioTab.entries[pageIndex]
+                            val pageModifier = if (reduceMotion) {
+                                Modifier.fillMaxSize()
+                            } else {
+                                Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        val pageOffset = abs(
+                                            (pagerState.currentPage - pageIndex) +
+                                                pagerState.currentPageOffsetFraction
+                                        ).coerceIn(0f, 1f)
+                                        val scale = 1f - (0.015f * pageOffset)
+                                        scaleX = scale
+                                        scaleY = scale
+                                        alpha = 1f - (0.10f * pageOffset)
+                                    }
+                            }
 
-                                StudioTab.CLIENTS -> ClientsTabHost(
-                                    viewModel = viewModel,
-                                    isDemoMode = isDemoMode,
-                                    reduceMotion = reduceMotion,
-                                    listState = clientsListState,
-                                    sharedTransitionScope = sharedScope,
-                                    animatedVisibilityScope = stageAnimatedScope
-                                )
+                            Box(modifier = pageModifier) {
+                                when (tab) {
+                                    StudioTab.TODAY -> TodayTabHost(
+                                        viewModel = viewModel,
+                                        isDemoMode = isDemoMode,
+                                        reduceMotion = reduceMotion,
+                                        listState = todayListState,
+                                        sharedTransitionScope = sharedScope,
+                                        animatedVisibilityScope = stageAnimatedScope
+                                    )
 
-                                StudioTab.FINANCE -> FinanceTabHost(
-                                    viewModel = viewModel,
-                                    isDemoMode = isDemoMode,
-                                    reduceMotion = reduceMotion,
-                                    listState = financeListState,
-                                    sharedTransitionScope = sharedScope,
-                                    animatedVisibilityScope = stageAnimatedScope
-                                )
+                                    StudioTab.CLIENTS -> ClientsTabHost(
+                                        viewModel = viewModel,
+                                        isDemoMode = isDemoMode,
+                                        reduceMotion = reduceMotion,
+                                        listState = clientsListState,
+                                        sharedTransitionScope = sharedScope,
+                                        animatedVisibilityScope = stageAnimatedScope
+                                    )
+
+                                    StudioTab.FINANCE -> FinanceTabHost(
+                                        viewModel = viewModel,
+                                        isDemoMode = isDemoMode,
+                                        reduceMotion = reduceMotion,
+                                        listState = financeListState,
+                                        sharedTransitionScope = sharedScope,
+                                        animatedVisibilityScope = stageAnimatedScope
+                                    )
+                                }
                             }
                         }
                     }
@@ -260,15 +396,26 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                 ) + fadeOut(tween(130))
             }
         ) {
+            val livePagerPosition = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, StudioTab.entries.lastIndex.toFloat())
             RozetMorphingBottomBarOverlay(
                 selectedTab = selectedTab,
                 isMenuOpen = isQuickMenuOpen,
                 reduceMotion = reduceMotion,
+                pagerPosition = livePagerPosition,
+                isPagerDragging = pagerState.isScrollInProgress && !isProgrammaticTabScroll,
                 onSelectTab = viewModel::selectTab,
                 onToggleMenu = viewModel::toggleQuickMenu,
                 onDismissMenu = viewModel::dismissQuickMenu,
                 onRecordVisit = { viewModel.openFreshVisitWorkspace() },
-                onNewAppointment = { viewModel.openNewAppointmentSheet() },
+                onNewAppointment = {
+                    val targetDateKey = if (selectedTab == StudioTab.TODAY) {
+                        viewModel.selectedDateKey.value
+                    } else {
+                        viewModel.todayDateKey.value
+                    }
+                    viewModel.openNewAppointmentSheet(initialDateKey = targetDateKey)
+                },
                 onNewClient = { viewModel.openNewClientSheet() }
             )
         }
@@ -330,7 +477,9 @@ private fun TodayTabHost(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope
 ) {
-    val selectedDayOffset by viewModel.selectedDayOffset.collectAsStateWithLifecycle()
+    val selectedDateKey by viewModel.selectedDateKey.collectAsStateWithLifecycle()
+    val todayDateKey by viewModel.todayDateKey.collectAsStateWithLifecycle()
+    val isCalendarSheetOpen by viewModel.isCalendarSheetOpen.collectAsStateWithLifecycle()
     val scheduleFilter by viewModel.scheduleFilter.collectAsStateWithLifecycle()
     val appointments by viewModel.selectedDayAppointments.collectAsStateWithLifecycle()
     val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
@@ -339,7 +488,9 @@ private fun TodayTabHost(
     val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
 
     TodayScheduleScreen(
-        selectedDayOffset = selectedDayOffset,
+        selectedDateKey = selectedDateKey,
+        todayDateKey = todayDateKey,
+        isCalendarOpen = isCalendarSheetOpen,
         scheduleFilter = scheduleFilter,
         appointments = appointments,
         allAppointments = allAppointments,
@@ -350,7 +501,10 @@ private fun TodayTabHost(
         reduceMotion = reduceMotion,
         sharedTransitionScope = sharedTransitionScope,
         animatedVisibilityScope = animatedVisibilityScope,
-        onSelectDayOffset = viewModel::selectDayOffset,
+        onSelectDateKey = viewModel::selectDateKey,
+        onSelectToday = viewModel::selectToday,
+        onOpenCalendar = viewModel::openCalendarSheet,
+        onDismissCalendar = viewModel::dismissCalendarSheet,
         onSelectFilter = viewModel::selectScheduleFilter,
         onOpenClientProfile = viewModel::openClientProfile,
         onStartFreshVisitFromAppointment = { item ->
@@ -364,7 +518,7 @@ private fun TodayTabHost(
         onStartAppointment = viewModel::markAppointmentInProgress,
         onManageAppointment = viewModel::openManageAppointmentSheet,
         onAddAppointment = {
-            viewModel.openNewAppointmentSheet(initialDayOffset = selectedDayOffset)
+            viewModel.openNewAppointmentSheet(initialDateKey = selectedDateKey)
         },
         onAddClient = { viewModel.openNewClientSheet() },
         onOpenSettings = viewModel::openSettingsSheet,
@@ -424,6 +578,7 @@ private fun FinanceTabHost(
     val canceledDeposits by viewModel.canceledDeposits.collectAsStateWithLifecycle()
     val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
     val financeMethodFilter by viewModel.financeMethodFilter.collectAsStateWithLifecycle()
+    val todayDateKey by viewModel.todayDateKey.collectAsStateWithLifecycle()
 
     FinanceLedgerScreen(
         payments = payments,
@@ -438,6 +593,7 @@ private fun FinanceTabHost(
         onSelectMethodFilter = viewModel::selectFinanceMethodFilter,
         onOpenClientProfile = viewModel::openClientProfile,
         onExitDemoMode = viewModel::exitDemoMode,
+        todayDateKey = todayDateKey,
         listState = listState
     )
 }
@@ -564,15 +720,17 @@ private fun ActiveSheetsHost(viewModel: RozetViewModel) {
             val allClients by viewModel.allClients.collectAsStateWithLifecycle()
             val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
             val isSavingAppointment by viewModel.isSavingAppointment.collectAsStateWithLifecycle()
+            val todayDateKey by viewModel.todayDateKey.collectAsStateWithLifecycle()
             NewAppointmentBottomSheet(
                 clients = allClients,
                 existingAppointments = allAppointments,
                 enabledServices = enabledServices,
                 preselectedClientId = sheet.preselectedClientId,
-                initialDayOffset = sheet.initialDayOffset,
+                initialDateKey = sheet.initialDateKey,
+                todayDateKey = todayDateKey,
                 isSaving = isSavingAppointment,
                 onDismiss = viewModel::dismissSheet,
-                onSave = viewModel::saveAppointment
+                onSave = viewModel::saveAppointmentForDateKey
             )
         }
 

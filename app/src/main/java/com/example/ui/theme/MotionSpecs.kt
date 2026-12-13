@@ -201,4 +201,16 @@ object StudioMotionSpecs {
                 targetOffsetX = exitOffset
             ) + fadeOut(tween(145, easing = FastOutLinearInEasing)))
     }
+
+    /**
+     * Silky critically-damped snap spec for programmatic tab taps on HorizontalPager.
+     */
+    fun pagerTabSnapSpec(reduceMotion: Boolean) = if (reduceMotion) {
+        tween<Float>(durationMillis = 1)
+    } else {
+        spring<Float>(
+            dampingRatio = 0.88f,
+            stiffness = 340f
+        )
+    }
 }

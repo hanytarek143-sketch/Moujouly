@@ -69,25 +69,25 @@ val studioTimeSlotPresets = listOf("09:30", "10:30", "11:00", "12:30", "14:00", 
 /**
  * Full Persian Jalali calendar bottom sheet allowing selection of ANY date
  * (today, tomorrow, next week, next months, or past days) with appointment dot indicators.
+ * Uses canonical "YYYY-MM-DD" date keys directly so a selected date never drifts after midnight.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JalaliDatePickerSheet(
-    selectedDayOffset: Int,
+    selectedDateKey: String,
+    todayDateKey: String = PersianFormatters.todayDateKey(),
     appointmentCountsByDateKey: Map<String, Int> = emptyMap(),
     title: String = "انتخاب تاریخ شمسی",
     onDismiss: () -> Unit,
-    onSelectDayOffset: (Int) -> Unit
+    onSelectDateKey: (String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val initialParts = remember(selectedDayOffset) {
-        PersianFormatters.jalaliPartsForOffset(selectedDayOffset)
+    val initialParts = remember(selectedDateKey) {
+        PersianFormatters.jalaliPartsFromDateKey(selectedDateKey)
+            ?: PersianFormatters.jalaliPartsForOffset(0)
     }
-    var displayYear by rememberSaveable(selectedDayOffset) { mutableIntStateOf(initialParts.first) }
-    var displayMonth by rememberSaveable(selectedDayOffset) { mutableIntStateOf(initialParts.second) }
-
-    val selectedDateKey = remember(selectedDayOffset) { PersianFormatters.offsetDateKey(selectedDayOffset) }
-    val todayKey = remember { PersianFormatters.todayDateKey() }
+    var displayYear by rememberSaveable(selectedDateKey) { mutableIntStateOf(initialParts.first) }
+    var displayMonth by rememberSaveable(selectedDateKey) { mutableIntStateOf(initialParts.second) }
 
     val monthLength = remember(displayYear, displayMonth) {
         PersianFormatters.jalaliMonthLength(displayYear, displayMonth)
@@ -134,20 +134,20 @@ fun JalaliDatePickerSheet(
                 }
             }
 
-            // Quick shortcuts: today, tomorrow, day after tomorrow, next week
+            // Quick shortcuts anchored cleanly to todayDateKey: today, tomorrow, day after tomorrow, next week
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val quickOffsets = listOf(
-                    0 to "امروز",
-                    1 to "فردا",
-                    2 to "پس‌فردا",
-                    7 to "هفتهٔ بعد"
+                val quickShortcuts = listOf(
+                    Triple(0, "امروز", todayDateKey),
+                    Triple(1, "فردا", PersianFormatters.offsetDateKeyFrom(todayDateKey, 1)),
+                    Triple(2, "پس‌فردا", PersianFormatters.offsetDateKeyFrom(todayDateKey, 2)),
+                    Triple(7, "هفتهٔ بعد", PersianFormatters.offsetDateKeyFrom(todayDateKey, 7))
                 )
-                items(quickOffsets) { (offset, label) ->
+                items(quickShortcuts) { (offset, label, dateKey) ->
                     StudioFilterChip(
                         label = label,
-                        selected = selectedDayOffset == offset,
+                        selected = selectedDateKey == dateKey,
                         onClick = {
-                            onSelectDayOffset(offset)
+                            onSelectDateKey(dateKey)
                             onDismiss()
                         },
                         modifier = Modifier.testTag("jalali_quick_offset_$offset")
@@ -241,14 +241,11 @@ fun JalaliDatePickerSheet(
                             val cellIndex = row * 7 + col
                             val dayNum = cellIndex - firstWeekdayIndex + 1
                             if (dayNum in 1..monthLength) {
-                                val cellOffset = remember(displayYear, displayMonth, dayNum) {
-                                    PersianFormatters.dayOffsetFromJalali(displayYear, displayMonth, dayNum)
-                                }
-                                val cellDateKey = remember(cellOffset) {
-                                    PersianFormatters.offsetDateKey(cellOffset)
+                                val cellDateKey = remember(displayYear, displayMonth, dayNum) {
+                                    PersianFormatters.dateKeyFromJalali(displayYear, displayMonth, dayNum)
                                 }
                                 val isSelected = cellDateKey == selectedDateKey
-                                val isToday = cellDateKey == todayKey
+                                val isToday = cellDateKey == todayDateKey
                                 val count = appointmentCountsByDateKey[cellDateKey] ?: 0
 
                                 Box(
@@ -264,7 +261,7 @@ fun JalaliDatePickerSheet(
                                             }
                                         )
                                         .clickable {
-                                            onSelectDayOffset(cellOffset)
+                                            onSelectDateKey(cellDateKey)
                                             onDismiss()
                                         }
                                         .testTag("jalali_day_${displayYear}_${displayMonth}_$dayNum"),
@@ -308,6 +305,34 @@ fun JalaliDatePickerSheet(
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
+}
+
+/**
+ * Backwards-compatible offset-based wrapper preserved for callers that still work in day offsets.
+ */
+@Composable
+fun JalaliDatePickerSheet(
+    selectedDayOffset: Int,
+    appointmentCountsByDateKey: Map<String, Int> = emptyMap(),
+    title: String = "انتخاب تاریخ شمسی",
+    onDismiss: () -> Unit,
+    onSelectDayOffset: (Int) -> Unit
+) {
+    val todayKey = remember { PersianFormatters.todayDateKey() }
+    val selectedKey = remember(selectedDayOffset, todayKey) {
+        PersianFormatters.offsetDateKeyFrom(todayKey, selectedDayOffset)
+    }
+    JalaliDatePickerSheet(
+        selectedDateKey = selectedKey,
+        todayDateKey = todayKey,
+        appointmentCountsByDateKey = appointmentCountsByDateKey,
+        title = title,
+        onDismiss = onDismiss,
+        onSelectDateKey = { pickedKey ->
+            val offset = PersianFormatters.dayDiffBetweenDateKeys(todayKey, pickedKey) ?: 0
+            onSelectDayOffset(offset)
+        }
+    )
 }
 
 /**

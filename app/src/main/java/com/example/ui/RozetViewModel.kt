@@ -87,11 +87,36 @@ sealed interface StudioSheet {
     data object None : StudioSheet
     data class NewAppointment(
         val preselectedClientId: Long? = null,
-        val initialDayOffset: Int = 0
+        val initialDateKey: String = PersianFormatters.todayDateKey()
     ) : StudioSheet
     data class ManageAppointment(val appointmentId: Long) : StudioSheet
     data object NewClient : StudioSheet
 }
+
+/**
+ * Pure gating predicate for horizontal tab swiping on the main tabs:
+ * disables swipe whenever any modal sheet, menu, calendar, lightbox, onboarding,
+ * or sub-stage (ClientProfile / FreshVisit) is active.
+ */
+fun canSwipeMainTabs(
+    hasCompletedSetup: Boolean,
+    appStage: AppStage,
+    isQuickMenuOpen: Boolean,
+    activeSheet: StudioSheet,
+    isSettingsOpen: Boolean,
+    isMyServicesOpen: Boolean,
+    isThemeOpen: Boolean,
+    isCalendarOpen: Boolean,
+    hasLightboxPhoto: Boolean
+): Boolean = hasCompletedSetup &&
+    appStage is AppStage.MainTabs &&
+    !isQuickMenuOpen &&
+    activeSheet is StudioSheet.None &&
+    !isSettingsOpen &&
+    !isMyServicesOpen &&
+    !isThemeOpen &&
+    !isCalendarOpen &&
+    !hasLightboxPhoto
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RozetViewModel(
@@ -144,8 +169,19 @@ class RozetViewModel(
     private val _isQuickMenuOpen = MutableStateFlow(false)
     val isQuickMenuOpen: StateFlow<Boolean> = _isQuickMenuOpen.asStateFlow()
 
-    private val _selectedDayOffset = MutableStateFlow(0)
-    val selectedDayOffset: StateFlow<Int> = _selectedDayOffset.asStateFlow()
+    private val _isCalendarSheetOpen = MutableStateFlow(false)
+    val isCalendarSheetOpen: StateFlow<Boolean> = _isCalendarSheetOpen.asStateFlow()
+
+    private val _todayDateKey = MutableStateFlow(PersianFormatters.todayDateKey())
+    val todayDateKey: StateFlow<String> = _todayDateKey.asStateFlow()
+
+    // Pinned canonical "YYYY-MM-DD" date so a user-selected date NEVER shifts across midnight.
+    private val _selectedDateKey = MutableStateFlow(_todayDateKey.value)
+    val selectedDateKey: StateFlow<String> = _selectedDateKey.asStateFlow()
+
+    val selectedDayOffset: StateFlow<Int> = combine(_selectedDateKey, _todayDateKey) { selectedKey, todayKey ->
+        PersianFormatters.dayDiffBetweenDateKeys(fromDateKey = todayKey, toDateKey = selectedKey) ?: 0
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
     private val _scheduleFilter = MutableStateFlow(ScheduleFilter.ALL)
     val scheduleFilter: StateFlow<ScheduleFilter> = _scheduleFilter.asStateFlow()
@@ -180,6 +216,27 @@ class RozetViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    val isMainTabSwipeEnabled: StateFlow<Boolean> = combine(
+        combine(
+            _hasCompletedProfessionSetup,
+            _appStage,
+            _isQuickMenuOpen,
+            _activeSheet,
+            _isCalendarSheetOpen
+        ) { setup, stage, menu, sheet, calendar ->
+            setup && stage is AppStage.MainTabs && !menu && sheet is StudioSheet.None && !calendar
+        },
+        combine(
+            _isSettingsSheetOpen,
+            _isMyServicesSheetOpen,
+            _isThemeSheetOpen,
+            _lightboxPhoto
+        ) { settings, services, theme, lightbox ->
+            !settings && !services && !theme && lightbox == null
+        }
+    ) { primaryClear, secondaryClear -> primaryClear && secondaryClear }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, initialProfessionConfig.hasCompletedSetup)
+
     private val activeSubmissionKeys = mutableSetOf<String>()
     private val inFlightSettleIds = mutableSetOf<Long>()
 
@@ -193,10 +250,10 @@ class RozetViewModel(
 
     val selectedDayAppointments: StateFlow<List<AppointmentWithClient>> = combine(
         activeRepositoryFlow,
-        _selectedDayOffset
-    ) { repo, offset -> repo to offset }
-        .flatMapLatest { (repo, offset) ->
-            repo.observeAppointmentsForDate(PersianFormatters.offsetDateKey(offset))
+        _selectedDateKey
+    ) { repo, dateKey -> repo to dateKey }
+        .flatMapLatest { (repo, dateKey) ->
+            repo.observeAppointmentsForDate(dateKey)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -291,8 +348,9 @@ class RozetViewModel(
             demoDatabase = freshDemoDb
             _appStage.value = AppStage.MainTabs
             _selectedTab.value = StudioTab.TODAY
-            _selectedDayOffset.value = 0
+            _selectedDateKey.value = _todayDateKey.value
             _isQuickMenuOpen.value = false
+            _isCalendarSheetOpen.value = false
             _isSettingsSheetOpen.value = false
             _demoRepository.value = demoRepo
             _snackbarMessage.value = "حالت دمو فعال شد (جدا از دفتر واقعی شما)"
@@ -309,6 +367,7 @@ class RozetViewModel(
         _appStage.value = AppStage.MainTabs
         _selectedTab.value = StudioTab.TODAY
         _isQuickMenuOpen.value = false
+        _isCalendarSheetOpen.value = false
         _isSettingsSheetOpen.value = false
         _demoRepository.value = null
         existingDb?.close()
@@ -325,6 +384,7 @@ class RozetViewModel(
         _selectedTab.value = tab
         _appStage.value = AppStage.MainTabs
         _isQuickMenuOpen.value = false
+        _isCalendarSheetOpen.value = false
     }
 
     fun toggleQuickMenu() {
@@ -335,8 +395,41 @@ class RozetViewModel(
         _isQuickMenuOpen.value = false
     }
 
+    fun openCalendarSheet() {
+        _isQuickMenuOpen.value = false
+        _isCalendarSheetOpen.value = true
+    }
+
+    fun dismissCalendarSheet() {
+        _isCalendarSheetOpen.value = false
+    }
+
+    /**
+     * Refreshes the reference "today" date after midnight (or resume) while keeping
+     * the user's pinned [selectedDateKey] strictly unchanged so chosen dates never drift.
+     */
+    fun refreshTodayIfNeeded(newTodayKey: String = PersianFormatters.todayDateKey()) {
+        if (newTodayKey != _todayDateKey.value) {
+            _todayDateKey.value = newTodayKey
+        }
+    }
+
+    fun selectDateKey(dateKey: String) {
+        if (PersianFormatters.jalaliPartsFromDateKey(dateKey) == null) return
+        _selectedDateKey.value = dateKey
+        _isCalendarSheetOpen.value = false
+    }
+
+    fun selectToday() {
+        val currentToday = PersianFormatters.todayDateKey()
+        _todayDateKey.value = currentToday
+        _selectedDateKey.value = currentToday
+        _isCalendarSheetOpen.value = false
+    }
+
     fun selectDayOffset(offset: Int) {
-        _selectedDayOffset.value = offset
+        _selectedDateKey.value = PersianFormatters.offsetDateKeyFrom(_todayDateKey.value, offset)
+        _isCalendarSheetOpen.value = false
     }
 
     fun selectScheduleFilter(filter: ScheduleFilter) {
@@ -360,6 +453,7 @@ class RozetViewModel(
         if (current is AppStage.ClientProfile && current.clientId == clientId) return
         if (current is AppStage.FreshVisit && _isSubmittingVisit.value) return
         _isQuickMenuOpen.value = false
+        _isCalendarSheetOpen.value = false
         _appStage.value = AppStage.ClientProfile(
             clientId = clientId,
             sourceCardKey = sourceCardKey
@@ -372,6 +466,10 @@ class RozetViewModel(
     }
 
     fun handleMainTabsBack(): Boolean {
+        if (_isCalendarSheetOpen.value) {
+            _isCalendarSheetOpen.value = false
+            return true
+        }
         if (_isQuickMenuOpen.value) {
             _isQuickMenuOpen.value = false
             return true
@@ -484,11 +582,19 @@ class RozetViewModel(
         }
     }
 
-    fun openNewAppointmentSheet(clientId: Long? = null, initialDayOffset: Int = _selectedDayOffset.value) {
+    fun openNewAppointmentSheet(
+        clientId: Long? = null,
+        initialDayOffset: Int? = null,
+        initialDateKey: String? = null
+    ) {
         _isQuickMenuOpen.value = false
+        _isCalendarSheetOpen.value = false
+        val resolvedDateKey = initialDateKey
+            ?: initialDayOffset?.let { PersianFormatters.offsetDateKeyFrom(_todayDateKey.value, it) }
+            ?: _selectedDateKey.value
         _activeSheet.value = StudioSheet.NewAppointment(
             preselectedClientId = clientId,
-            initialDayOffset = initialDayOffset
+            initialDateKey = resolvedDateKey
         )
     }
 
@@ -582,6 +688,37 @@ class RozetViewModel(
         note: String,
         allowTimeConflict: Boolean = false
     ) {
+        val dateKey = PersianFormatters.offsetDateKeyFrom(_todayDateKey.value, dayOffset)
+        saveAppointmentForDateKey(
+            clientId = clientId,
+            dateKey = dateKey,
+            timeSlot = timeSlot,
+            serviceCategory = serviceCategory,
+            serviceTitle = serviceTitle,
+            estimatedPrice = estimatedPrice,
+            depositAmount = depositAmount,
+            depositMethod = depositMethod,
+            note = note,
+            allowTimeConflict = allowTimeConflict
+        )
+    }
+
+    fun saveAppointmentForDateKey(
+        clientId: Long,
+        dateKey: String,
+        timeSlot: String,
+        serviceCategory: String,
+        serviceTitle: String,
+        estimatedPrice: Long,
+        depositAmount: Long,
+        depositMethod: String,
+        note: String,
+        allowTimeConflict: Boolean = false
+    ) {
+        if (PersianFormatters.jalaliPartsFromDateKey(dateKey) == null) {
+            _snackbarMessage.value = "تاریخ انتخاب‌شده معتبر نیست"
+            return
+        }
         val normalizedTime = PersianFormatters.normalizeTimeSlotOrNull(timeSlot)
         if (serviceTitle.isBlank()) {
             _snackbarMessage.value = "عنوان خدمت را وارد کنید"
@@ -604,8 +741,7 @@ class RozetViewModel(
             try {
                 val safePrice = estimatedPrice.coerceAtLeast(0L)
                 val safeDeposit = depositAmount.coerceAtLeast(0L)
-                val dateKey = PersianFormatters.offsetDateKey(dayOffset)
-                val jalali = PersianFormatters.jalaliDateWithYear(dayOffset)
+                val jalali = PersianFormatters.jalaliDateWithYearForDateKey(dateKey)
 
                 if (!allowTimeConflict) {
                     val conflicts = currentRepository().findTimeSlotConflicts(dateKey, normalizedTime)
@@ -628,7 +764,7 @@ class RozetViewModel(
                     note = note
                 )
                 _activeSheet.value = StudioSheet.None
-                _selectedDayOffset.value = dayOffset
+                _selectedDateKey.value = dateKey
                 _snackbarMessage.value = if (safeDeposit > 0L) {
                     "نوبت و بیعانهٔ ${PersianFormatters.formatToman(safeDeposit)} به تاریخ امروز ثبت شد"
                 } else {
@@ -661,8 +797,8 @@ class RozetViewModel(
         _isSavingAppointment.value = true
         viewModelScope.launch {
             try {
-                val dateKey = PersianFormatters.offsetDateKey(newDayOffset)
-                val jalali = PersianFormatters.jalaliDateWithYear(newDayOffset)
+                val dateKey = PersianFormatters.offsetDateKeyFrom(_todayDateKey.value, newDayOffset)
+                val jalali = PersianFormatters.jalaliDateWithYearForDateKey(dateKey)
                 if (!allowTimeConflict) {
                     val conflicts = currentRepository().findTimeSlotConflicts(
                         dateKey = dateKey,
@@ -682,7 +818,7 @@ class RozetViewModel(
                     newNote = newNote
                 )
                 _activeSheet.value = StudioSheet.None
-                _selectedDayOffset.value = newDayOffset
+                _selectedDateKey.value = dateKey
                 _snackbarMessage.value = "موعد نوبت به $jalali ساعت ${PersianFormatters.toPersianDigits(normalizedTime)} تغییر کرد"
             } catch (e: CancellationException) {
                 throw e

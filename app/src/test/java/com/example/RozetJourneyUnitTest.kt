@@ -16,7 +16,9 @@ import com.example.data.repository.RozetRepository
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.example.ui.AppStage
+import com.example.ui.ClientFilter
 import com.example.ui.RozetViewModel
+import com.example.ui.ScheduleFilter
 import com.example.ui.StudioSheet
 import com.example.ui.components.StudioTab
 import com.example.ui.components.extractTechnicalChipsForVisit
@@ -1613,6 +1615,263 @@ class RozetJourneyUnitTest {
                 serviceCategory = ServiceCategory.NAIL
             )
         )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun jalaliCalendar_monthSwitch_bookedAndEmptyDays_bookFromSelectedDay_and_midnightPinning() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        val originalClock = PersianFormatters.clockNowMillisProvider
+        try {
+            runTest(dispatcher) {
+            // Freeze clock at 2026-12-13 23:55 local time (1405/09/22)
+            val beforeMidnightCal = java.util.Calendar.getInstance().apply {
+                set(2026, java.util.Calendar.DECEMBER, 13, 23, 55, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            var fakeNowMillis = beforeMidnightCal.timeInMillis
+            PersianFormatters.clockNowMillisProvider = { fakeNowMillis }
+
+            val dao = InMemoryRozetDao()
+            val repo = RozetRepository(dao, computationDispatcher = dispatcher)
+            val vm = RozetViewModel(
+                realRepository = repo,
+                createIsolatedDemoDb = { error("Not used") },
+                professionStore = InMemoryProfessionStore(initialCompleted = true)
+            )
+            val collectorJob = launch { vm.selectedDayAppointments.collect {} }
+
+            val clientId = repo.addClient("سارا رضایی", "۰۹۱۲۳۴۵۶۷۸۹", "لمینت", "بادامی", "", "", "", false)
+            val todayKey = "2026-12-13"
+            assertEquals(todayKey, vm.todayDateKey.value)
+            assertEquals(todayKey, vm.selectedDateKey.value)
+
+            // Seed one appointment today and one appointment in the NEXT Jalali month (Dey 1405 -> 1405/10/15)
+            val nextMonthBusyKey = PersianFormatters.dateKeyFromJalali(1405, 10, 15)
+            val nextMonthEmptyKey = PersianFormatters.dateKeyFromJalali(1405, 10, 18)
+
+            repo.addAppointment(
+                clientId = clientId,
+                dateKey = todayKey,
+                jalaliDateLabel = PersianFormatters.jalaliDateWithYearForDateKey(todayKey),
+                timeSlot = "11:00",
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "ترمیم امروز",
+                estimatedPrice = 600_000L,
+                depositAmount = 0L,
+                depositMethod = PaymentMethod.CARD_TRANSFER,
+                note = ""
+            )
+            repo.addAppointment(
+                clientId = clientId,
+                dateKey = nextMonthBusyKey,
+                jalaliDateLabel = PersianFormatters.jalaliDateWithYearForDateKey(nextMonthBusyKey),
+                timeSlot = "15:30",
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "ترمیم ماه بعد",
+                estimatedPrice = 750_000L,
+                depositAmount = 150_000L,
+                depositMethod = PaymentMethod.CARD_TRANSFER,
+                note = ""
+            )
+            advanceUntilIdle()
+            assertEquals(1, vm.selectedDayAppointments.value.size)
+            assertEquals("ترمیم امروز", vm.selectedDayAppointments.value.first().appointment.serviceTitle)
+
+            // 1. Pick booked day in next Jalali month -> list & label match that exact date
+            vm.openCalendarSheet()
+            assertTrue(vm.isCalendarSheetOpen.value)
+            vm.selectDateKey(nextMonthBusyKey)
+            advanceUntilIdle()
+            assertFalse(vm.isCalendarSheetOpen.value)
+            assertEquals(nextMonthBusyKey, vm.selectedDateKey.value)
+            assertEquals(1, vm.selectedDayAppointments.value.size)
+            assertEquals("ترمیم ماه بعد", vm.selectedDayAppointments.value.first().appointment.serviceTitle)
+            assertEquals(
+                "۱۵ دی",
+                PersianFormatters.relativeDayTitleForDateKey(nextMonthBusyKey, todayKey)
+            )
+
+            // 2. Pick empty day in that same next month -> empty list, then book directly from that selected day
+            vm.selectDateKey(nextMonthEmptyKey)
+            advanceUntilIdle()
+            assertTrue(vm.selectedDayAppointments.value.isEmpty())
+
+            vm.openNewAppointmentSheet(clientId = clientId)
+            val sheet = vm.activeSheet.value as StudioSheet.NewAppointment
+            assertEquals(nextMonthEmptyKey, sheet.initialDateKey)
+
+            vm.saveAppointmentForDateKey(
+                clientId = clientId,
+                dateKey = sheet.initialDateKey,
+                timeSlot = "14:15",
+                serviceCategory = ServiceCategory.NAIL,
+                serviceTitle = "نوبت ثبت‌شده از روز خالی",
+                estimatedPrice = 650_000L,
+                depositAmount = 0L,
+                depositMethod = PaymentMethod.CARD_TRANSFER,
+                note = ""
+            )
+            advanceUntilIdle()
+            assertEquals(StudioSheet.None, vm.activeSheet.value)
+            assertEquals(nextMonthEmptyKey, vm.selectedDateKey.value)
+            assertEquals(1, vm.selectedDayAppointments.value.size)
+            assertEquals("نوبت ثبت‌شده از روز خالی", vm.selectedDayAppointments.value.first().appointment.serviceTitle)
+
+            // 3. Midnight rollover test: clock advances 10 minutes from 23:55 Dec 13 -> 00:05 Dec 14
+            val afterMidnightCal = java.util.Calendar.getInstance().apply {
+                set(2026, java.util.Calendar.DECEMBER, 14, 0, 5, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            fakeNowMillis = afterMidnightCal.timeInMillis
+            vm.refreshTodayIfNeeded()
+            advanceUntilIdle()
+
+            // Today advances to 2026-12-14, while user's pinned date (1405/10/18) MUST NOT SHIFT!
+            assertEquals("2026-12-14", vm.todayDateKey.value)
+            assertEquals(nextMonthEmptyKey, vm.selectedDateKey.value)
+            assertEquals(1, vm.selectedDayAppointments.value.size)
+            assertEquals("نوبت ثبت‌شده از روز خالی", vm.selectedDayAppointments.value.first().appointment.serviceTitle)
+
+            // 4. Quick return to Today now lands cleanly on the NEW today (2026-12-14)
+            vm.selectToday()
+            advanceUntilIdle()
+            assertEquals("2026-12-14", vm.selectedDateKey.value)
+            assertEquals(0, vm.selectedDayOffset.value)
+            assertEquals("امروز", PersianFormatters.relativeDayTitleForDateKey(vm.selectedDateKey.value, vm.todayDateKey.value))
+
+            collectorJob.cancel()
+            }
+        } finally {
+            PersianFormatters.clockNowMillisProvider = originalClock
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun mainTabsSwipe_overlayLocks_and_statePreservationAcrossTabSwitches() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        try {
+            runTest(dispatcher) {
+        val dao = InMemoryRozetDao()
+        val repo = RozetRepository(dao, computationDispatcher = dispatcher)
+        val vm = RozetViewModel(
+            realRepository = repo,
+            createIsolatedDemoDb = { error("Not used") },
+            professionStore = InMemoryProfessionStore(initialCompleted = true)
+        )
+        val clientId = repo.addClient("نگین مرادی", "۰۹۱۲۹۹۹۸۸۷۷", "ژلیش", "بیضی", "", "", "", true)
+        val sampleVisit = VisitEntity(
+            id = 99L,
+            clientId = clientId,
+            visitDateTimestamp = System.currentTimeMillis(),
+            jalaliDateLabel = "۲۲ آذر ۱۴۰۵",
+            serviceCategory = ServiceCategory.NAIL,
+            serviceTitle = "ژلیش",
+            nailFormulaNote = "",
+            totalPrice = 400_000L,
+            paidAmount = 400_000L,
+            paymentMethod = PaymentMethod.CARD_POS,
+            paymentStatus = PaymentStatus.PAID
+        )
+
+        // Initially on MainTabs with no overlay -> swipe enabled
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        // Quick menu blocks swipe
+        vm.toggleQuickMenu()
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.dismissQuickMenu()
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        // Calendar sheet blocks swipe
+        vm.openCalendarSheet()
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.dismissCalendarSheet()
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        // Appointment sheet blocks swipe
+        vm.openNewAppointmentSheet()
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.dismissSheet()
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        // Settings / Services / Theme sheets block swipe
+        vm.openSettingsSheet()
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.dismissSettingsSheet()
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        vm.openMyServicesSheet()
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.dismissMyServicesSheet()
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        vm.openThemeSheet()
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.dismissThemeSheet()
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        // Photo lightbox blocks swipe
+        vm.openPhotoLightbox(sampleVisit, "نگین مرادی")
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.dismissPhotoLightbox()
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        // ClientProfile & FreshVisit sub-stages block swipe
+        vm.openClientProfile(clientId, "client_$clientId")
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.openFreshVisitWorkspace(clientId = clientId)
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.closeFreshVisitWorkspace()
+        advanceUntilIdle()
+        assertFalse(vm.isMainTabSwipeEnabled.value)
+        vm.navigateBackFromProfile()
+        advanceUntilIdle()
+        assertTrue(vm.isMainTabSwipeEnabled.value)
+
+        // State preservation across round-trip tab switches (Today -> Clients -> Finance -> Today)
+        val pinnedDate = PersianFormatters.dateKeyFromJalali(1405, 11, 5)
+        vm.selectDateKey(pinnedDate)
+        vm.selectScheduleFilter(ScheduleFilter.UPCOMING)
+
+        vm.selectTab(StudioTab.CLIENTS)
+        vm.updateClientSearch("نگین")
+        vm.selectClientFilter(ClientFilter.VIP)
+
+        vm.selectTab(StudioTab.FINANCE)
+        vm.selectFinanceMethodFilter(PaymentMethod.CARD_TRANSFER)
+
+        vm.selectTab(StudioTab.TODAY)
+        assertEquals(pinnedDate, vm.selectedDateKey.value)
+        assertEquals(ScheduleFilter.UPCOMING, vm.scheduleFilter.value)
+        assertEquals("نگین", vm.clientSearchQuery.value)
+        assertEquals(ClientFilter.VIP, vm.clientFilter.value)
+        assertEquals(PaymentMethod.CARD_TRANSFER, vm.financeMethodFilter.value)
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     /**

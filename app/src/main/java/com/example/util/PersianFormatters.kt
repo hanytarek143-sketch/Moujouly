@@ -175,45 +175,24 @@ object PersianFormatters {
         return String.format(Locale.US, "%02d:%02d", hour, minute)
     }
 
-    fun todayDateKey(): String {
-        val cal = Calendar.getInstance()
-        return String.format(
-            Locale.US,
-            "%04d-%02d-%02d",
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH) + 1,
-            cal.get(Calendar.DAY_OF_MONTH)
-        )
-    }
-
-    fun offsetDateKey(daysOffset: Int): String {
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_MONTH, daysOffset)
-        return String.format(
-            Locale.US,
-            "%04d-%02d-%02d",
-            cal.get(Calendar.YEAR),
-            cal.get(Calendar.MONTH) + 1,
-            cal.get(Calendar.DAY_OF_MONTH)
-        )
-    }
-
     /**
-     * Converts a canonical "YYYY-MM-DD" dateKey back into a daysOffset relative to today.
+     * Testable clock source for date calculations. Defaults to [System.currentTimeMillis].
      */
-    fun dayOffsetFromDateKey(dateKey: String): Int? {
+    internal var clockNowMillisProvider: () -> Long = { System.currentTimeMillis() }
+
+    private fun currentCalendar(): Calendar = Calendar.getInstance().apply {
+        timeInMillis = clockNowMillisProvider()
+    }
+
+    private fun calendarForDateKeyOrNull(dateKey: String): Calendar? {
         val parts = dateKey.split('-')
         if (parts.size != 3) return null
         val y = parts[0].toIntOrNull() ?: return null
         val m = parts[1].toIntOrNull() ?: return null
         val d = parts[2].toIntOrNull() ?: return null
-        val today = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 12)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val target = Calendar.getInstance().apply {
+        if (m !in 1..12 || d !in 1..31) return null
+        return Calendar.getInstance().apply {
+            isLenient = false
             set(Calendar.YEAR, y)
             set(Calendar.MONTH, m - 1)
             set(Calendar.DAY_OF_MONTH, d)
@@ -221,10 +200,75 @@ object PersianFormatters {
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
+        }.takeIf { cal ->
+            runCatching { cal.timeInMillis }.isSuccess
         }
-        val diffMs = target.timeInMillis - today.timeInMillis
+    }
+
+    private fun formatCalendarDateKey(cal: Calendar): String = String.format(
+        Locale.US,
+        "%04d-%02d-%02d",
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH) + 1,
+        cal.get(Calendar.DAY_OF_MONTH)
+    )
+
+    fun todayDateKey(): String = formatCalendarDateKey(currentCalendar())
+
+    fun offsetDateKey(daysOffset: Int): String {
+        val cal = currentCalendar()
+        cal.add(Calendar.DAY_OF_MONTH, daysOffset)
+        return formatCalendarDateKey(cal)
+    }
+
+    fun offsetDateKeyFrom(baseDateKey: String, daysOffset: Int): String {
+        val cal = calendarForDateKeyOrNull(baseDateKey) ?: currentCalendar()
+        cal.add(Calendar.DAY_OF_MONTH, daysOffset)
+        return formatCalendarDateKey(cal)
+    }
+
+    /**
+     * Milliseconds remaining until the next local midnight (+250ms buffer) so UI can refresh
+     * "today" cleanly without shifting any user-selected concrete date.
+     */
+    fun millisUntilNextLocalMidnight(): Long {
+        val now = currentCalendar()
+        val nextMidnight = (now.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 250)
+        }
+        return (nextMidnight.timeInMillis - now.timeInMillis).coerceAtLeast(1_000L)
+    }
+
+    fun dateKeyFromJalali(jy: Int, jm: Int, jd: Int): String {
+        val (gy, gm, gd) = jalaliToGregorian(jy, jm, jd)
+        return String.format(Locale.US, "%04d-%02d-%02d", gy, gm, gd)
+    }
+
+    fun jalaliPartsFromDateKey(dateKey: String): Triple<Int, Int, Int>? {
+        val cal = calendarForDateKeyOrNull(dateKey) ?: return null
+        return gregorianToJalali(
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1,
+            cal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
+    fun dayDiffBetweenDateKeys(fromDateKey: String, toDateKey: String): Int? {
+        val fromCal = calendarForDateKeyOrNull(fromDateKey) ?: return null
+        val toCal = calendarForDateKeyOrNull(toDateKey) ?: return null
+        val diffMs = toCal.timeInMillis - fromCal.timeInMillis
         return kotlin.math.round(diffMs.toDouble() / 86_400_000.0).toInt()
     }
+
+    /**
+     * Converts a canonical "YYYY-MM-DD" dateKey back into a daysOffset relative to today.
+     */
+    fun dayOffsetFromDateKey(dateKey: String): Int? =
+        dayDiffBetweenDateKeys(fromDateKey = todayDateKey(), toDateKey = dateKey)
 
     fun relativeDayTitle(daysOffset: Int): String = when (daysOffset) {
         0 -> "امروز"
@@ -234,8 +278,30 @@ object PersianFormatters {
         else -> jalaliDateLabel(daysOffset = daysOffset, includeWeekday = false, includeYear = false)
     }
 
+    fun relativeDayTitleForDateKey(
+        dateKey: String,
+        referenceTodayKey: String = todayDateKey()
+    ): String {
+        val diff = dayDiffBetweenDateKeys(referenceTodayKey, dateKey)
+        return when (diff) {
+            0 -> "امروز"
+            1 -> "فردا"
+            2 -> "پس‌فردا"
+            -1 -> "دیروز"
+            else -> {
+                val targetYear = jalaliPartsFromDateKey(dateKey)?.first
+                val todayYear = jalaliPartsFromDateKey(referenceTodayKey)?.first
+                jalaliDateLabelForDateKey(
+                    dateKey = dateKey,
+                    includeWeekday = false,
+                    includeYear = targetYear != null && todayYear != null && targetYear != todayYear
+                )
+            }
+        }
+    }
+
     fun jalaliPartsForOffset(daysOffset: Int): Triple<Int, Int, Int> {
-        val cal = Calendar.getInstance()
+        val cal = currentCalendar()
         cal.add(Calendar.DAY_OF_MONTH, daysOffset)
         return gregorianToJalali(
             cal.get(Calendar.YEAR),
@@ -257,23 +323,8 @@ object PersianFormatters {
      * Converts a Jalali date (jy, jm, jd) to daysOffset relative to today.
      */
     fun dayOffsetFromJalali(jy: Int, jm: Int, jd: Int): Int {
-        val (gy, gm, gd) = jalaliToGregorian(jy, jm, jd)
-        val today = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 12)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val target = Calendar.getInstance().apply {
-            set(Calendar.YEAR, gy)
-            set(Calendar.MONTH, gm - 1)
-            set(Calendar.DAY_OF_MONTH, gd)
-            set(Calendar.HOUR_OF_DAY, 12)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        return kotlin.math.round((target.timeInMillis - today.timeInMillis).toDouble() / 86_400_000.0).toInt()
+        val targetDateKey = dateKeyFromJalali(jy, jm, jd)
+        return dayDiffBetweenDateKeys(todayDateKey(), targetDateKey) ?: 0
     }
 
     /**
@@ -303,13 +354,33 @@ object PersianFormatters {
     fun jalaliDateWithYear(daysOffset: Int = 0): String =
         jalaliDateLabel(daysOffset = daysOffset, includeWeekday = false, includeYear = true)
 
+    fun jalaliDateWithYearForDateKey(dateKey: String): String =
+        jalaliDateLabelForDateKey(dateKey = dateKey, includeWeekday = false, includeYear = true)
+
+    fun jalaliDateLabelForDateKey(
+        dateKey: String,
+        includeWeekday: Boolean = false,
+        includeYear: Boolean = true
+    ): String {
+        val cal = calendarForDateKeyOrNull(dateKey) ?: currentCalendar()
+        return formatCalendarJalaliLabel(cal, includeWeekday = includeWeekday, includeYear = includeYear)
+    }
+
     fun jalaliDateLabel(
         daysOffset: Int = 0,
         includeWeekday: Boolean = false,
         includeYear: Boolean = true
     ): String {
-        val cal = Calendar.getInstance()
+        val cal = currentCalendar()
         cal.add(Calendar.DAY_OF_MONTH, daysOffset)
+        return formatCalendarJalaliLabel(cal, includeWeekday = includeWeekday, includeYear = includeYear)
+    }
+
+    private fun formatCalendarJalaliLabel(
+        cal: Calendar,
+        includeWeekday: Boolean,
+        includeYear: Boolean
+    ): String {
         val gy = cal.get(Calendar.YEAR)
         val gm = cal.get(Calendar.MONTH) + 1
         val gd = cal.get(Calendar.DAY_OF_MONTH)

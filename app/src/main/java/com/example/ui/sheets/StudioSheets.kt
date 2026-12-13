@@ -99,12 +99,13 @@ fun NewAppointmentBottomSheet(
     existingAppointments: List<AppointmentEntity>,
     enabledServices: List<String>,
     preselectedClientId: Long?,
-    initialDayOffset: Int = 0,
+    initialDateKey: String = PersianFormatters.todayDateKey(),
+    todayDateKey: String = PersianFormatters.todayDateKey(),
     isSaving: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (
         clientId: Long,
-        dayOffset: Int,
+        dateKey: String,
         timeSlot: String,
         serviceCategory: String,
         serviceTitle: String,
@@ -133,8 +134,8 @@ fun NewAppointmentBottomSheet(
     }
 
     var serviceCategory by rememberSaveable(preselectedClientId) { mutableStateOf(activeServices.first()) }
-    var dayOffset by rememberSaveable(preselectedClientId, initialDayOffset) {
-        mutableIntStateOf(initialDayOffset)
+    var selectedDateKey by rememberSaveable(preselectedClientId, initialDateKey) {
+        mutableStateOf(initialDateKey)
     }
     var showCalendarSheet by rememberSaveable { mutableStateOf(false) }
     var timeInput by rememberSaveable(preselectedClientId) { mutableStateOf("17:00") }
@@ -155,9 +156,12 @@ fun NewAppointmentBottomSheet(
     var depositMethod by rememberSaveable(preselectedClientId) { mutableStateOf(PaymentMethod.CARD_TRANSFER) }
     var note by rememberSaveable(preselectedClientId) { mutableStateOf("") }
 
-    val selectedDateKey = remember(dayOffset) { PersianFormatters.offsetDateKey(dayOffset) }
-    val selectedJalaliFull = remember(dayOffset) {
-        PersianFormatters.jalaliDateLabel(daysOffset = dayOffset, includeWeekday = true, includeYear = true)
+    val selectedJalaliFull = remember(selectedDateKey) {
+        PersianFormatters.jalaliDateLabelForDateKey(
+            dateKey = selectedDateKey,
+            includeWeekday = true,
+            includeYear = true
+        )
     }
     val normalizedTime = remember(timeInput) { PersianFormatters.normalizeTimeSlotOrNull(timeInput) }
 
@@ -287,20 +291,28 @@ fun NewAppointmentBottomSheet(
                 }
 
                 SheetSectionTitle("تاریخ شمسی نوبت")
+                val quickDays = remember(todayDateKey) {
+                    listOf(
+                        Triple(0, "امروز", todayDateKey),
+                        Triple(1, "فردا", PersianFormatters.offsetDateKeyFrom(todayDateKey, 1)),
+                        Triple(2, "پس‌فردا", PersianFormatters.offsetDateKeyFrom(todayDateKey, 2)),
+                        Triple(7, "هفتهٔ بعد", PersianFormatters.offsetDateKeyFrom(todayDateKey, 7))
+                    )
+                }
+                val quickDateKeySet = remember(quickDays) { quickDays.map { it.third }.toSet() }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val quickDays = listOf(0 to "امروز", 1 to "فردا", 2 to "پس‌فردا", 7 to "هفتهٔ بعد")
-                    items(quickDays) { (offset, label) ->
+                    items(quickDays) { (offset, label, dateKey) ->
                         StudioFilterChip(
                             label = label,
-                            selected = dayOffset == offset,
-                            onClick = { dayOffset = offset },
+                            selected = selectedDateKey == dateKey,
+                            onClick = { selectedDateKey = dateKey },
                             modifier = Modifier.testTag("appointment_day_offset_$offset")
                         )
                     }
                     item {
                         StudioFilterChip(
                             label = "تقویم شمسی...",
-                            selected = dayOffset !in setOf(0, 1, 2, 7),
+                            selected = selectedDateKey !in quickDateKeySet,
                             onClick = { showCalendarSheet = true },
                             modifier = Modifier.testTag("appointment_open_jalali_calendar")
                         )
@@ -483,7 +495,7 @@ fun NewAppointmentBottomSheet(
                         val cleanTime = normalizedTime ?: return@Button
                         onSave(
                             clientId,
-                            dayOffset,
+                            selectedDateKey,
                             cleanTime,
                             serviceCategory,
                             serviceTitle,
@@ -538,11 +550,12 @@ fun NewAppointmentBottomSheet(
 
     if (showCalendarSheet) {
         JalaliDatePickerSheet(
-            selectedDayOffset = dayOffset,
+            selectedDateKey = selectedDateKey,
+            todayDateKey = todayDateKey,
             appointmentCountsByDateKey = appointmentCountsByDateKey,
             title = "انتخاب تاریخ نوبت",
             onDismiss = { showCalendarSheet = false },
-            onSelectDayOffset = { dayOffset = it }
+            onSelectDateKey = { selectedDateKey = it }
         )
     }
 }

@@ -3,6 +3,14 @@ package com.example
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppointmentStatus
@@ -14,7 +22,9 @@ import com.example.data.preferences.InMemoryProfessionStore
 import com.example.data.repository.FreshVisitSubmission
 import com.example.data.repository.RozetRepository
 import com.example.ui.RozetViewModel
+import com.example.ui.components.StudioTab
 import com.example.ui.components.filterClientsForSearch
+import com.example.ui.theme.RozetTheme
 import com.example.util.PersianFormatters
 import com.example.util.PrivatePhotoStorage
 import java.io.File
@@ -25,6 +35,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,6 +44,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
 
     @Test
     fun `read persian app name from resources`() {
@@ -343,6 +357,90 @@ class ExampleRobolectricTest {
             dbSession2.close()
             photoFile.delete()
             context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun `rtl horizontal swipe syncs bottom dock preserves state blocks swipe when menu open and works with today calendar`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = RozetDatabase.createIsolatedDemoInstance(context)
+        try {
+            val repo = RozetRepository(db.rozetDao())
+            runBlocking { repo.seedDemoDataIfEmpty() }
+            val vm = RozetViewModel(
+                realRepository = repo,
+                createIsolatedDemoDb = { RozetDatabase.createIsolatedDemoInstance(context) },
+                professionStore = InMemoryProfessionStore(initialCompleted = true)
+            )
+
+            composeTestRule.setContent {
+                RozetTheme {
+                    RozetStudioApp(viewModel = vm)
+                }
+            }
+            composeTestRule.waitForIdle()
+
+            // 1. Starts on Today tab
+            assertEquals(StudioTab.TODAY, vm.selectedTab.value)
+            composeTestRule.onNodeWithTag("main_tabs_horizontal_pager").assertIsDisplayed()
+
+            // 2. RTL natural swipe: page 1 (Clients) sits to the left of page 0 (Today), so dragging left->right brings Clients in
+            composeTestRule.onNodeWithTag("main_tabs_horizontal_pager").performTouchInput {
+                swipeRight(startX = width * 0.25f, endX = width * 0.85f)
+            }
+            composeTestRule.waitForIdle()
+            assertEquals(StudioTab.CLIENTS, vm.selectedTab.value)
+
+            // 3. Swipe again to Finance (page 2)
+            composeTestRule.onNodeWithTag("main_tabs_horizontal_pager").performTouchInput {
+                swipeRight(startX = width * 0.25f, endX = width * 0.85f)
+            }
+            composeTestRule.waitForIdle()
+            assertEquals(StudioTab.FINANCE, vm.selectedTab.value)
+
+            // 4. Open Quick Action Menu -> swipe MUST NOT change tab while menu is open
+            composeTestRule.onNodeWithTag("quick_action_orb").performClick()
+            composeTestRule.waitForIdle()
+            assertTrue(vm.isQuickMenuOpen.value)
+            assertFalse(vm.isMainTabSwipeEnabled.value)
+            composeTestRule.onNodeWithTag("main_tabs_horizontal_pager").performTouchInput {
+                swipeLeft(startX = width * 0.80f, endX = width * 0.20f)
+            }
+            composeTestRule.waitForIdle()
+            assertEquals(StudioTab.FINANCE, vm.selectedTab.value)
+
+            // Dismiss menu and tap Today in bottom dock -> returns cleanly to Today
+            composeTestRule.onNodeWithTag("nav_tab_today").performClick()
+            composeTestRule.waitForIdle()
+            assertEquals(StudioTab.TODAY, vm.selectedTab.value)
+            assertFalse(vm.isQuickMenuOpen.value)
+
+            // 5. Open Today's Jalali calendar, navigate to next month, pick day 15, verify date updates, then quick-return to Today
+            val initialTodayKey = vm.todayDateKey.value
+            val initialParts = PersianFormatters.jalaliPartsFromDateKey(initialTodayKey)!!
+            val nextMonth = if (initialParts.second == 12) 1 else initialParts.second + 1
+            val nextYear = if (initialParts.second == 12) initialParts.first + 1 else initialParts.first
+            val expectedPickedKey = PersianFormatters.dateKeyFromJalali(nextYear, nextMonth, 15)
+
+            composeTestRule.onNodeWithTag("day_toggle_calendar").performClick()
+            composeTestRule.waitForIdle()
+            assertTrue(vm.isCalendarSheetOpen.value)
+            assertFalse(vm.isMainTabSwipeEnabled.value)
+
+            composeTestRule.onNodeWithTag("jalali_next_month").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("jalali_day_${nextYear}_${nextMonth}_15").performClick()
+            composeTestRule.waitForIdle()
+
+            assertFalse(vm.isCalendarSheetOpen.value)
+            assertEquals(expectedPickedKey, vm.selectedDateKey.value)
+
+            // Quick return to Today via Today toggle pill
+            composeTestRule.onNodeWithTag("day_toggle_today").performClick()
+            composeTestRule.waitForIdle()
+            assertEquals(initialTodayKey, vm.selectedDateKey.value)
+        } finally {
+            db.close()
         }
     }
 }

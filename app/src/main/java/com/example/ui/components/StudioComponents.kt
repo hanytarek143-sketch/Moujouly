@@ -49,16 +49,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -83,6 +88,25 @@ import com.example.util.PrivatePhotoStorage
 import com.example.util.StudioPhotoCatalog
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+private val horizontalPagerIsolationConnection = object : NestedScrollConnection {
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource
+    ): Offset = Offset(x = available.x, y = 0f)
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+        Velocity(x = available.x, y = 0f)
+}
+
+/**
+ * Isolates a horizontal scrollable row (filter chips, lookbook gallery, etc.) so dragging or
+ * overscrolling it never leaks horizontal delta into the parent HorizontalPager to switch tabs,
+ * while keeping vertical scrolling completely unaffected.
+ */
+fun Modifier.isolateHorizontalRowFromPager(): Modifier =
+    this.nestedScroll(horizontalPagerIsolationConnection)
 
 @Composable
 private fun rememberPhotoPlaceholderBrush(): Brush {

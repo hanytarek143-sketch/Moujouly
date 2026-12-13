@@ -57,10 +57,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.DeepMulberry
@@ -117,6 +120,8 @@ fun RozetMorphingBottomBarOverlay(
     onRecordVisit: () -> Unit,
     onNewAppointment: () -> Unit,
     onNewClient: () -> Unit,
+    pagerPosition: Float = selectedTab.ordinal.toFloat(),
+    isPagerDragging: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (isMenuOpen) {
@@ -234,10 +239,23 @@ fun RozetMorphingBottomBarOverlay(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val clampedPos = pagerPosition.coerceIn(0f, StudioTab.entries.lastIndex.toFloat())
+                        val visualSelectedTab = if (isPagerDragging) {
+                            StudioTab.entries[clampedPos.roundToInt()]
+                        } else {
+                            selectedTab
+                        }
                         StudioTab.entries.forEach { tab ->
+                            val liveFraction = if (isPagerDragging) {
+                                (1f - abs(clampedPos - tab.ordinal)).coerceIn(0f, 1f)
+                            } else {
+                                if (tab == selectedTab) 1f else 0f
+                            }
                             MorphingCapsuleTab(
                                 tab = tab,
-                                selected = tab == selectedTab,
+                                selected = tab == visualSelectedTab,
+                                activeFraction = liveFraction,
+                                isPagerDragging = isPagerDragging,
                                 reduceMotion = reduceMotion,
                                 onClick = {
                                     if (isMenuOpen) onDismissMenu()
@@ -332,23 +350,35 @@ fun RozetMorphingBottomBarOverlay(
 private fun MorphingCapsuleTab(
     tab: StudioTab,
     selected: Boolean,
+    activeFraction: Float,
+    isPagerDragging: Boolean,
     reduceMotion: Boolean,
     onClick: () -> Unit
 ) {
-    val capsuleBg by animateColorAsState(
+    val animatedBg by animateColorAsState(
         targetValue = if (selected) RosePetalContainer else Color.Transparent,
-        animationSpec = tween(durationMillis = if (reduceMotion) 100 else 210),
+        animationSpec = tween(durationMillis = if (reduceMotion) 90 else 200),
         label = "tab_bg_${tab.name}"
     )
-    val contentTint by animateColorAsState(
+    val animatedTint by animateColorAsState(
         targetValue = if (selected) OnRosePetal else PearlOnDock.copy(alpha = 0.80f),
-        animationSpec = tween(durationMillis = if (reduceMotion) 100 else 190),
+        animationSpec = tween(durationMillis = if (reduceMotion) 90 else 185),
         label = "tab_tint_${tab.name}"
     )
+    val capsuleBg = if (isPagerDragging && !reduceMotion) {
+        RosePetalContainer.copy(alpha = activeFraction)
+    } else {
+        animatedBg
+    }
+    val contentTint = if (isPagerDragging && !reduceMotion) {
+        lerp(PearlOnDock.copy(alpha = 0.80f), OnRosePetal, activeFraction)
+    } else {
+        animatedTint
+    }
     val horizontalPad by animateDpAsState(
         targetValue = if (selected) 16.dp else 13.dp,
-        animationSpec = if (reduceMotion) tween(100) else spring(
-            dampingRatio = 0.80f,
+        animationSpec = if (reduceMotion) tween(90) else spring(
+            dampingRatio = 0.82f,
             stiffness = 430f
         ),
         label = "tab_pad_${tab.name}"

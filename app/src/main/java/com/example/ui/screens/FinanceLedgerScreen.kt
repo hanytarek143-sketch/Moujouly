@@ -63,6 +63,7 @@ import com.example.ui.components.MojoliEditorialIllustration
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
+import com.example.ui.components.isolateHorizontalRowFromPager
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.CoralAlert
@@ -98,13 +99,13 @@ fun FinanceLedgerScreen(
     onSelectMethodFilter: (String?) -> Unit,
     onOpenClientProfile: (clientId: Long, sourceCardKey: String) -> Unit,
     onExitDemoMode: () -> Unit,
+    todayDateKey: String = PersianFormatters.todayDateKey(),
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    val todayKey = remember { PersianFormatters.todayDateKey() }
     val totalCollected = remember(payments) { payments.sumOf { it.payment.amount } }
-    val todayCollected = remember(payments, todayKey) {
-        payments.filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
+    val todayCollected = remember(payments, todayDateKey) {
+        payments.filter { it.payment.dateKey == todayDateKey }.sumOf { it.payment.amount }
     }
     val pendingDepositTotal = remember(pendingDeposits) {
         pendingDeposits.sumOf { it.appointment.depositAmount }
@@ -483,7 +484,10 @@ fun FinanceLedgerScreen(
         }
 
         item(key = "method_filters") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.isolateHorizontalRowFromPager()
+            ) {
                 item {
                     StudioFilterChip(
                         label = "همه پرداخت‌ها",

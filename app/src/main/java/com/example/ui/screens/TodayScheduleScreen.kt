@@ -93,6 +93,7 @@ import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
+import com.example.ui.components.isolateHorizontalRowFromPager
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberHoney
 import com.example.ui.theme.ChampagneGold
@@ -120,7 +121,9 @@ import com.example.util.PersianFormatters
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun TodayScheduleScreen(
-    selectedDayOffset: Int,
+    selectedDateKey: String,
+    todayDateKey: String,
+    isCalendarOpen: Boolean,
     scheduleFilter: ScheduleFilter,
     appointments: List<AppointmentWithClient>,
     allAppointments: List<AppointmentEntity>,
@@ -131,7 +134,10 @@ fun TodayScheduleScreen(
     reduceMotion: Boolean,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
-    onSelectDayOffset: (Int) -> Unit,
+    onSelectDateKey: (String) -> Unit,
+    onSelectToday: () -> Unit,
+    onOpenCalendar: () -> Unit,
+    onDismissCalendar: () -> Unit,
     onSelectFilter: (ScheduleFilter) -> Unit,
     onOpenClientProfile: (clientId: Long, sourceCardKey: String) -> Unit,
     onStartFreshVisitFromAppointment: (AppointmentWithClient) -> Unit,
@@ -145,11 +151,12 @@ fun TodayScheduleScreen(
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    var calendarPickerOpen by rememberSaveable { mutableStateOf(false) }
-
-    val todayKey = remember { PersianFormatters.todayDateKey() }
-    val selectedDayTitle = remember(selectedDayOffset) {
-        PersianFormatters.relativeDayTitle(selectedDayOffset)
+    val isSelectedToday = selectedDateKey == todayDateKey
+    val selectedDayTitle = remember(selectedDateKey, todayDateKey) {
+        PersianFormatters.relativeDayTitleForDateKey(
+            dateKey = selectedDateKey,
+            referenceTodayKey = todayDateKey
+        )
     }
     val appointmentCountsByDate = remember(allAppointments) {
         allAppointments
@@ -157,8 +164,8 @@ fun TodayScheduleScreen(
             .groupingBy { it.dateKey }
             .eachCount()
     }
-    val todayIncome = remember(payments, todayKey) {
-        payments.filter { it.payment.dateKey == todayKey }.sumOf { it.payment.amount }
+    val todayIncome = remember(payments, todayDateKey) {
+        payments.filter { it.payment.dateKey == todayDateKey }.sumOf { it.payment.amount }
     }
     val completedCount = remember(appointments) {
         appointments.count { it.appointment.status == AppointmentStatus.COMPLETED }
@@ -247,11 +254,13 @@ fun TodayScheduleScreen(
 
             item(key = "header", contentType = "header") {
                 StudioScheduleHeader(
-                    selectedDayOffset = selectedDayOffset,
+                    selectedDateKey = selectedDateKey,
+                    todayDateKey = todayDateKey,
                     enabledServices = enabledServices,
                     reduceMotion = reduceMotion,
-                    onSelectDayOffset = onSelectDayOffset,
-                    onOpenCalendar = { calendarPickerOpen = true },
+                    onSelectDateKey = onSelectDateKey,
+                    onSelectToday = onSelectToday,
+                    onOpenCalendar = onOpenCalendar,
                     onOpenSettings = onOpenSettings
                 )
             }
@@ -286,7 +295,7 @@ fun TodayScheduleScreen(
                 }
             }
 
-            if (spotlightAppointment != null && selectedDayOffset == 0) {
+            if (spotlightAppointment != null && isSelectedToday) {
                 item(key = "spotlight_${spotlightAppointment.appointment.id}", contentType = "spotlight") {
                     val heroCardKey = "hero_${spotlightAppointment.appointment.id}"
                     HeroSpotlightAppointmentCard(
@@ -304,7 +313,7 @@ fun TodayScheduleScreen(
                 }
             }
 
-            if (!isDemoMode && totalClientCount == 0 && appointments.isEmpty() && selectedDayOffset == 0) {
+            if (!isDemoMode && totalClientCount == 0 && appointments.isEmpty() && isSelectedToday) {
                 item(key = "real_studio_welcome") {
                     RealStudioWelcomeCard(
                         onAddClient = onAddClient,
@@ -322,7 +331,8 @@ fun TodayScheduleScreen(
                             Text(
                                 text = "برنامه زمانی $selectedDayTitle",
                                 style = MaterialTheme.typography.titleLarge,
-                                color = EspressoPlumInk
+                                color = EspressoPlumInk,
+                                modifier = Modifier.testTag("today_timeline_title")
                             )
                             Text(
                                 text = "${PersianFormatters.toPersianDigits(filteredAppointments.size)} مورد",
@@ -331,7 +341,10 @@ fun TodayScheduleScreen(
                             )
                         }
 
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.isolateHorizontalRowFromPager()
+                        ) {
                             items(ScheduleFilter.entries.size) { index ->
                                 val filter = ScheduleFilter.entries[index]
                                 StudioFilterChip(
@@ -384,35 +397,44 @@ fun TodayScheduleScreen(
         }
     }
 
-    if (calendarPickerOpen) {
+    if (isCalendarOpen) {
         JalaliDatePickerSheet(
-            selectedDayOffset = selectedDayOffset,
+            selectedDateKey = selectedDateKey,
+            todayDateKey = todayDateKey,
             appointmentCountsByDateKey = appointmentCountsByDate,
             title = "انتخاب روز برنامهٔ سالن",
-            onDismiss = { calendarPickerOpen = false },
-            onSelectDayOffset = onSelectDayOffset
+            onDismiss = onDismissCalendar,
+            onSelectDateKey = onSelectDateKey
         )
     }
 }
 
 @Composable
 private fun StudioScheduleHeader(
-    selectedDayOffset: Int,
+    selectedDateKey: String,
+    todayDateKey: String,
     enabledServices: List<String>,
     reduceMotion: Boolean,
-    onSelectDayOffset: (Int) -> Unit,
+    onSelectDateKey: (String) -> Unit,
+    onSelectToday: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val headerSummary = remember(enabledServices) { ServiceCatalog.headerSummary(enabledServices) }
-    val dateHeaderLabel = remember(selectedDayOffset) {
-        PersianFormatters.jalaliDateLabel(
-            daysOffset = selectedDayOffset,
+    val tomorrowKey = remember(todayDateKey) { PersianFormatters.offsetDateKeyFrom(todayDateKey, 1) }
+    val showYearInHeader = remember(selectedDateKey, todayDateKey) {
+        val selectedYear = PersianFormatters.jalaliPartsFromDateKey(selectedDateKey)?.first
+        val todayYear = PersianFormatters.jalaliPartsFromDateKey(todayDateKey)?.first
+        selectedYear != null && todayYear != null && selectedYear != todayYear
+    }
+    val dateHeaderLabel = remember(selectedDateKey, showYearInHeader) {
+        PersianFormatters.jalaliDateLabelForDateKey(
+            dateKey = selectedDateKey,
             includeWeekday = true,
-            includeYear = false
+            includeYear = showYearInHeader
         )
     }
-    val isCustomDate = selectedDayOffset !in 0..1
+    val isCustomDate = selectedDateKey != todayDateKey && selectedDateKey != tomorrowKey
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -507,16 +529,16 @@ private fun StudioScheduleHeader(
                 Row(modifier = Modifier.padding(4.dp)) {
                     DayTogglePill(
                         label = "امروز",
-                        selected = selectedDayOffset == 0,
+                        selected = selectedDateKey == todayDateKey,
                         reduceMotion = reduceMotion,
-                        onClick = { onSelectDayOffset(0) },
+                        onClick = onSelectToday,
                         modifier = Modifier.testTag("day_toggle_today")
                     )
                     DayTogglePill(
                         label = "فردا",
-                        selected = selectedDayOffset == 1,
+                        selected = selectedDateKey == tomorrowKey,
                         reduceMotion = reduceMotion,
-                        onClick = { onSelectDayOffset(1) },
+                        onClick = { onSelectDateKey(tomorrowKey) },
                         modifier = Modifier.testTag("day_toggle_tomorrow")
                     )
                 }
@@ -544,7 +566,11 @@ private fun StudioScheduleHeader(
                     )
                     Text(
                         text = if (isCustomDate) {
-                            PersianFormatters.jalaliDateLabel(selectedDayOffset, includeWeekday = false)
+                            PersianFormatters.jalaliDateLabelForDateKey(
+                                dateKey = selectedDateKey,
+                                includeWeekday = false,
+                                includeYear = showYearInHeader
+                            )
                         } else {
                             "تقویم"
                         },
