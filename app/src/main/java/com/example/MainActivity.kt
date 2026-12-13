@@ -4,12 +4,15 @@ import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -17,11 +20,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
@@ -46,7 +49,7 @@ import com.example.data.repository.RozetRepository
 import com.example.ui.AppStage
 import com.example.ui.RozetViewModel
 import com.example.ui.StudioSheet
-import com.example.ui.components.FullScreenPhotoLightbox
+import com.example.ui.components.FullScreenPhotoLightboxOverlay
 import com.example.ui.components.RozetMorphingBottomBarOverlay
 import com.example.ui.components.StudioTab
 import com.example.ui.screens.ClientProfileScreen
@@ -56,10 +59,12 @@ import com.example.ui.screens.FreshVisitStudioCanvas
 import com.example.ui.screens.MyServicesBottomSheet
 import com.example.ui.screens.ProfessionOnboardingScreen
 import com.example.ui.screens.TodayScheduleScreen
+import com.example.ui.sheets.MojoliThemeBottomSheet
 import com.example.ui.sheets.NewAppointmentBottomSheet
 import com.example.ui.sheets.NewClientBottomSheet
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RozetTheme
+import com.example.ui.theme.StudioMotionSpecs
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.rememberReducedMotionEnabled
 
@@ -82,16 +87,17 @@ class MainActivity : ComponentActivity() {
         val professionStore = SharedPreferencesProfessionStore(applicationContext)
 
         setContent {
-            RozetTheme {
-                val viewModel: RozetViewModel = viewModel(
-                    factory = RozetViewModel.Factory(
-                        realRepository = realRepository,
-                        createIsolatedDemoDb = {
-                            RozetDatabase.createIsolatedDemoInstance(applicationContext)
-                        },
-                        professionStore = professionStore
-                    )
+            val viewModel: RozetViewModel = viewModel(
+                factory = RozetViewModel.Factory(
+                    realRepository = realRepository,
+                    createIsolatedDemoDb = {
+                        RozetDatabase.createIsolatedDemoInstance(applicationContext)
+                    },
+                    professionStore = professionStore
                 )
+            )
+            val selectedTheme by viewModel.selectedTheme.collectAsStateWithLifecycle()
+            RozetTheme(themePreset = selectedTheme) {
                 RozetStudioApp(viewModel = viewModel)
             }
         }
@@ -104,34 +110,19 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     val reduceMotion = rememberReducedMotionEnabled()
 
     val hasCompletedProfessionSetup by viewModel.hasCompletedProfessionSetup.collectAsStateWithLifecycle()
-    val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
-    val isMyServicesSheetOpen by viewModel.isMyServicesSheetOpen.collectAsStateWithLifecycle()
-
     val isDemoMode by viewModel.isDemoMode.collectAsStateWithLifecycle()
     val appStage by viewModel.appStage.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val isQuickMenuOpen by viewModel.isQuickMenuOpen.collectAsStateWithLifecycle()
-    val selectedDayOffset by viewModel.selectedDayOffset.collectAsStateWithLifecycle()
-    val scheduleFilter by viewModel.scheduleFilter.collectAsStateWithLifecycle()
-    val clientSearchQuery by viewModel.clientSearchQuery.collectAsStateWithLifecycle()
-    val clientFilter by viewModel.clientFilter.collectAsStateWithLifecycle()
-    val financeMethodFilter by viewModel.financeMethodFilter.collectAsStateWithLifecycle()
-
-    val allClients by viewModel.allClients.collectAsStateWithLifecycle()
-    val clientSummaries by viewModel.clientSummaries.collectAsStateWithLifecycle()
-    val appointments by viewModel.selectedDayAppointments.collectAsStateWithLifecycle()
-    val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
-    val selectedClientDetail by viewModel.selectedClientDetail.collectAsStateWithLifecycle()
-    val isSubmittingVisit by viewModel.isSubmittingVisit.collectAsStateWithLifecycle()
-    val isSavingAppointment by viewModel.isSavingAppointment.collectAsStateWithLifecycle()
-    val isSavingClient by viewModel.isSavingClient.collectAsStateWithLifecycle()
-    val settlingVisitIds by viewModel.settlingVisitIds.collectAsStateWithLifecycle()
-    val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
-    val pendingDeposits by viewModel.pendingDeposits.collectAsStateWithLifecycle()
-    val paymentsWithClients by viewModel.paymentsWithClients.collectAsStateWithLifecycle()
-    val activeSheet by viewModel.activeSheet.collectAsStateWithLifecycle()
-    val lightboxPhoto by viewModel.lightboxPhoto.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+
+    // Hoisted persistent scroll states above AnimatedContent(appStage) so returning from
+    // ClientProfile -> Today/Clients/Finance or FreshVisit -> ClientProfile lands back on
+    // the EXACT card at its EXACT scroll offset for seamless bidirectional shared-element morphs!
+    val todayListState = remember(isDemoMode) { LazyListState() }
+    val clientsListState = remember(isDemoMode) { LazyListState() }
+    val financeListState = remember(isDemoMode) { LazyListState() }
+    val profileListStates = remember(isDemoMode) { mutableMapOf<Long, LazyListState>() }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -145,157 +136,102 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     }
 
     if (!hasCompletedProfessionSetup) {
-        val existingCategories = remember(allVisits, allAppointments) {
-            (allVisits.map { it.serviceCategory } + allAppointments.map { it.serviceCategory }).distinct()
-        }
-        ProfessionOnboardingScreen(
-            initialSelection = existingCategories,
-            onConfirmSelection = { selected ->
-                viewModel.saveSelectedServices(selected, fromOnboarding = true)
-            }
-        )
+        OnboardingHost(viewModel = viewModel)
         return
     }
 
+    // Natural Android Back behavior on MainTabs: dismisses menu or returns smoothly to Today tab
+    BackHandler(
+        enabled = appStage is AppStage.MainTabs && (isQuickMenuOpen || selectedTab != StudioTab.TODAY)
+    ) {
+        viewModel.handleMainTabsBack()
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // Signature Spatial Continuity Stage:
-        // 1. MainTabs <-> ClientProfile (tapped card expands directly into Profile Header)
-        // 2. ClientProfile <-> FreshVisit (history/reference card transforms into Top Reference Ribbon)
+        // Signature Bidirectional Spatial Continuity Stage:
+        // 1. MainTabs <-> ClientProfile (tapped card expands into Profile Header and morphs back to its exact slot)
+        // 2. ClientProfile <-> FreshVisit (history/reference card morphs into Top Reference Ribbon and returns cleanly)
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
             val sharedScope = this
 
             AnimatedContent(
                 targetState = appStage,
                 transitionSpec = {
-                    if (reduceMotion) {
-                        fadeIn(tween(120)) togetherWith fadeOut(tween(100))
-                    } else {
-                        fadeIn(animationSpec = tween(240)) togetherWith fadeOut(animationSpec = tween(180))
-                    }
+                    StudioMotionSpecs.stageTransitionSpec(
+                        initialStage = initialState,
+                        targetStage = targetState,
+                        reduceMotion = reduceMotion
+                    )
                 },
-                label = "rozet_spatial_stage"
+                label = "mojoli_spatial_stage"
             ) { stage ->
-                val animatedScope = this
+                val stageAnimatedScope = this
 
                 when (stage) {
                     AppStage.MainTabs -> {
-                        when (selectedTab) {
-                            StudioTab.TODAY -> TodayScheduleScreen(
-                                selectedDayOffset = selectedDayOffset,
-                                scheduleFilter = scheduleFilter,
-                                appointments = appointments,
-                                payments = paymentsWithClients,
-                                totalClientCount = allClients.size,
-                                enabledServices = enabledServices,
-                                isDemoMode = isDemoMode,
-                                reduceMotion = reduceMotion,
-                                sharedTransitionScope = sharedScope,
-                                animatedVisibilityScope = animatedScope,
-                                onSelectDayOffset = viewModel::selectDayOffset,
-                                onSelectFilter = viewModel::selectScheduleFilter,
-                                onOpenClientProfile = viewModel::openClientProfile,
-                                onStartFreshVisitFromAppointment = { item ->
-                                    viewModel.openFreshVisitWorkspace(
-                                        clientId = item.client.id,
-                                        linkedAppointment = item.appointment,
-                                        serviceCategory = item.appointment.serviceCategory,
-                                        startedFromPriorSession = item.lastSameServiceVisit != null
-                                    )
-                                },
-                                onStartAppointment = viewModel::markAppointmentInProgress,
-                                onAddAppointment = { viewModel.openNewAppointmentSheet() },
-                                onAddClient = { viewModel.openNewClientSheet() },
-                                onOpenMyServices = viewModel::openMyServicesSheet,
-                                onEnterDemoMode = viewModel::enterDemoMode,
-                                onExitDemoMode = viewModel::exitDemoMode
-                            )
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = {
+                                StudioMotionSpecs.tabTransitionSpec(
+                                    initialTab = initialState,
+                                    targetTab = targetState,
+                                    reduceMotion = reduceMotion
+                                )
+                            },
+                            label = "mojoli_main_tabs"
+                        ) { tab ->
+                            when (tab) {
+                                StudioTab.TODAY -> TodayTabHost(
+                                    viewModel = viewModel,
+                                    isDemoMode = isDemoMode,
+                                    reduceMotion = reduceMotion,
+                                    listState = todayListState,
+                                    sharedTransitionScope = sharedScope,
+                                    animatedVisibilityScope = stageAnimatedScope
+                                )
 
-                            StudioTab.CLIENTS -> ClientsDirectoryScreen(
-                                searchQuery = clientSearchQuery,
-                                selectedFilter = clientFilter,
-                                clients = clientSummaries,
-                                allVisits = allVisits,
-                                isDemoMode = isDemoMode,
-                                reduceMotion = reduceMotion,
-                                sharedTransitionScope = sharedScope,
-                                animatedVisibilityScope = animatedScope,
-                                onSearchChange = viewModel::updateClientSearch,
-                                onSelectFilter = viewModel::selectClientFilter,
-                                onOpenClientProfile = viewModel::openClientProfile,
-                                onOpenPhotoLightbox = viewModel::openPhotoLightbox,
-                                onAddClient = { viewModel.openNewClientSheet() },
-                                onEnterDemoMode = viewModel::enterDemoMode,
-                                onExitDemoMode = viewModel::exitDemoMode
-                            )
+                                StudioTab.CLIENTS -> ClientsTabHost(
+                                    viewModel = viewModel,
+                                    isDemoMode = isDemoMode,
+                                    reduceMotion = reduceMotion,
+                                    listState = clientsListState,
+                                    sharedTransitionScope = sharedScope,
+                                    animatedVisibilityScope = stageAnimatedScope
+                                )
 
-                            StudioTab.FINANCE -> FinanceLedgerScreen(
-                                payments = paymentsWithClients,
-                                pendingDeposits = pendingDeposits,
-                                allVisits = allVisits,
-                                selectedMethodFilter = financeMethodFilter,
-                                isDemoMode = isDemoMode,
-                                reduceMotion = reduceMotion,
-                                sharedTransitionScope = sharedScope,
-                                animatedVisibilityScope = animatedScope,
-                                onSelectMethodFilter = viewModel::selectFinanceMethodFilter,
-                                onOpenClientProfile = viewModel::openClientProfile,
-                                onExitDemoMode = viewModel::exitDemoMode
-                            )
+                                StudioTab.FINANCE -> FinanceTabHost(
+                                    viewModel = viewModel,
+                                    isDemoMode = isDemoMode,
+                                    reduceMotion = reduceMotion,
+                                    listState = financeListState,
+                                    sharedTransitionScope = sharedScope,
+                                    animatedVisibilityScope = stageAnimatedScope
+                                )
+                            }
                         }
                     }
 
                     is AppStage.ClientProfile -> {
-                        val detail = selectedClientDetail
-                        if (detail != null && detail.client.id == stage.clientId) {
-                            ClientProfileScreen(
-                                detail = detail,
-                                enabledServices = enabledServices,
-                                sourceCardKey = stage.sourceCardKey,
-                                reduceMotion = reduceMotion,
-                                sharedTransitionScope = sharedScope,
-                                animatedVisibilityScope = animatedScope,
-                                onBack = viewModel::navigateBackFromProfile,
-                                onStartFromPriorSession = { category, linkedAppt, sharedRefKey, refVisitId ->
-                                    viewModel.openFreshVisitWorkspace(
-                                        clientId = detail.client.id,
-                                        linkedAppointment = linkedAppt,
-                                        serviceCategory = category,
-                                        startedFromPriorSession = refVisitId != null ||
-                                            detail.latestCompletedVisitFor(category) != null,
-                                        sharedReferenceKey = sharedRefKey,
-                                        referenceVisitId = refVisitId
-                                    )
-                                },
-                                onBookNewAppointment = {
-                                    viewModel.openNewAppointmentSheet(clientId = detail.client.id)
-                                },
-                                onOpenPhotoLightbox = viewModel::openPhotoLightbox,
-                                onSettleVisitBalance = { visitId, remaining ->
-                                    viewModel.settleBalance(
-                                        visitId = visitId,
-                                        remainingAmount = remaining,
-                                        method = PaymentMethod.CARD_POS
-                                    )
-                                },
-                                settlingVisitIds = settlingVisitIds
-                            )
+                        val profileListState = remember(isDemoMode, stage.clientId) {
+                            profileListStates.getOrPut(stage.clientId) { LazyListState() }
                         }
+                        ClientProfileStageHost(
+                            viewModel = viewModel,
+                            stage = stage,
+                            reduceMotion = reduceMotion,
+                            listState = profileListState,
+                            sharedTransitionScope = sharedScope,
+                            animatedVisibilityScope = stageAnimatedScope
+                        )
                     }
 
                     is AppStage.FreshVisit -> {
-                        FreshVisitStudioCanvas(
-                            workspace = stage.workspace,
-                            enabledServices = enabledServices,
-                            clients = allClients,
-                            allVisits = allVisits,
-                            allAppointments = allAppointments,
-                            isSubmitting = isSubmittingVisit,
+                        FreshVisitStageHost(
+                            viewModel = viewModel,
+                            stage = stage,
                             reduceMotion = reduceMotion,
                             sharedTransitionScope = sharedScope,
-                            animatedVisibilityScope = animatedScope,
-                            onDismiss = viewModel::closeFreshVisitWorkspace,
-                            onOpenPhotoLightbox = viewModel::openPhotoLightbox,
-                            onSubmit = viewModel::submitFreshVisit
+                            animatedVisibilityScope = stageAnimatedScope
                         )
                     }
                 }
@@ -306,18 +242,18 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         AnimatedVisibility(
             visible = appStage is AppStage.MainTabs,
             enter = if (reduceMotion) {
-                fadeIn(tween(110))
+                fadeIn(tween(100))
             } else {
                 slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
                     initialOffsetY = { it / 2 }
-                ) + fadeIn(tween(180))
+                ) + fadeIn(tween(190))
             },
             exit = if (reduceMotion) {
-                fadeOut(tween(90))
+                fadeOut(tween(85))
             } else {
                 slideOutVertically(
-                    animationSpec = tween(170),
+                    animationSpec = tween(165),
                     targetOffsetY = { it / 2 }
                 ) + fadeOut(tween(130))
             }
@@ -334,6 +270,12 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                 onNewClient = { viewModel.openNewClientSheet() }
             )
         }
+
+        // In-tree Cohesive Animated Lightbox Overlay (smooth open/close + swipe-down + BackHandler)
+        LightboxOverlayHost(
+            viewModel = viewModel,
+            reduceMotion = reduceMotion
+        )
 
         // Editorial top confirmation toast
         SnackbarHost(
@@ -357,24 +299,277 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         }
     }
 
-    // Secondary Sheets (New Appointment & New Client)
+    // Secondary Sheets (scoped so sheet open/close doesn't recompose main stage)
+    ActiveSheetsHost(viewModel = viewModel)
+}
+
+@Composable
+private fun OnboardingHost(viewModel: RozetViewModel) {
+    val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
+    val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
+    val existingCategories = remember(allVisits, allAppointments) {
+        (allVisits.map { it.serviceCategory } + allAppointments.map { it.serviceCategory }).distinct()
+    }
+    ProfessionOnboardingScreen(
+        initialSelection = existingCategories,
+        onConfirmSelection = { selected ->
+            viewModel.saveSelectedServices(selected, fromOnboarding = true)
+        }
+    )
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun TodayTabHost(
+    viewModel: RozetViewModel,
+    isDemoMode: Boolean,
+    reduceMotion: Boolean,
+    listState: LazyListState,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope
+) {
+    val selectedDayOffset by viewModel.selectedDayOffset.collectAsStateWithLifecycle()
+    val scheduleFilter by viewModel.scheduleFilter.collectAsStateWithLifecycle()
+    val appointments by viewModel.selectedDayAppointments.collectAsStateWithLifecycle()
+    val payments by viewModel.paymentsWithClients.collectAsStateWithLifecycle()
+    val allClients by viewModel.allClients.collectAsStateWithLifecycle()
+    val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
+
+    TodayScheduleScreen(
+        selectedDayOffset = selectedDayOffset,
+        scheduleFilter = scheduleFilter,
+        appointments = appointments,
+        payments = payments,
+        totalClientCount = allClients.size,
+        enabledServices = enabledServices,
+        isDemoMode = isDemoMode,
+        reduceMotion = reduceMotion,
+        sharedTransitionScope = sharedTransitionScope,
+        animatedVisibilityScope = animatedVisibilityScope,
+        onSelectDayOffset = viewModel::selectDayOffset,
+        onSelectFilter = viewModel::selectScheduleFilter,
+        onOpenClientProfile = viewModel::openClientProfile,
+        onStartFreshVisitFromAppointment = { item ->
+            viewModel.openFreshVisitWorkspace(
+                clientId = item.client.id,
+                linkedAppointment = item.appointment,
+                serviceCategory = item.appointment.serviceCategory,
+                startedFromPriorSession = item.lastSameServiceVisit != null
+            )
+        },
+        onStartAppointment = viewModel::markAppointmentInProgress,
+        onAddAppointment = { viewModel.openNewAppointmentSheet() },
+        onAddClient = { viewModel.openNewClientSheet() },
+        onOpenMyServices = viewModel::openMyServicesSheet,
+        onOpenThemePicker = viewModel::openThemeSheet,
+        onEnterDemoMode = viewModel::enterDemoMode,
+        onExitDemoMode = viewModel::exitDemoMode,
+        listState = listState
+    )
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun ClientsTabHost(
+    viewModel: RozetViewModel,
+    isDemoMode: Boolean,
+    reduceMotion: Boolean,
+    listState: LazyListState,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope
+) {
+    val searchQuery by viewModel.clientSearchQuery.collectAsStateWithLifecycle()
+    val clientFilter by viewModel.clientFilter.collectAsStateWithLifecycle()
+    val clientSummaries by viewModel.clientSummaries.collectAsStateWithLifecycle()
+    val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
+
+    ClientsDirectoryScreen(
+        searchQuery = searchQuery,
+        selectedFilter = clientFilter,
+        clients = clientSummaries,
+        allVisits = allVisits,
+        isDemoMode = isDemoMode,
+        reduceMotion = reduceMotion,
+        sharedTransitionScope = sharedTransitionScope,
+        animatedVisibilityScope = animatedVisibilityScope,
+        onSearchChange = viewModel::updateClientSearch,
+        onSelectFilter = viewModel::selectClientFilter,
+        onOpenClientProfile = viewModel::openClientProfile,
+        onOpenPhotoLightbox = viewModel::openPhotoLightbox,
+        onAddClient = { viewModel.openNewClientSheet() },
+        onEnterDemoMode = viewModel::enterDemoMode,
+        onExitDemoMode = viewModel::exitDemoMode,
+        listState = listState
+    )
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun FinanceTabHost(
+    viewModel: RozetViewModel,
+    isDemoMode: Boolean,
+    reduceMotion: Boolean,
+    listState: LazyListState,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope
+) {
+    val payments by viewModel.paymentsWithClients.collectAsStateWithLifecycle()
+    val pendingDeposits by viewModel.pendingDeposits.collectAsStateWithLifecycle()
+    val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
+    val financeMethodFilter by viewModel.financeMethodFilter.collectAsStateWithLifecycle()
+
+    FinanceLedgerScreen(
+        payments = payments,
+        pendingDeposits = pendingDeposits,
+        allVisits = allVisits,
+        selectedMethodFilter = financeMethodFilter,
+        isDemoMode = isDemoMode,
+        reduceMotion = reduceMotion,
+        sharedTransitionScope = sharedTransitionScope,
+        animatedVisibilityScope = animatedVisibilityScope,
+        onSelectMethodFilter = viewModel::selectFinanceMethodFilter,
+        onOpenClientProfile = viewModel::openClientProfile,
+        onExitDemoMode = viewModel::exitDemoMode,
+        listState = listState
+    )
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun ClientProfileStageHost(
+    viewModel: RozetViewModel,
+    stage: AppStage.ClientProfile,
+    reduceMotion: Boolean,
+    listState: LazyListState,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope
+) {
+    val liveDetail by viewModel.selectedClientDetail.collectAsStateWithLifecycle()
+    val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
+    val settlingVisitIds by viewModel.settlingVisitIds.collectAsStateWithLifecycle()
+
+    // Synchronous Frame-0 fallback guarantees SharedTransitionLayout NEVER sees a null-frame gap
+    val detail = if (liveDetail != null && liveDetail!!.client.id == stage.clientId) {
+        liveDetail
+    } else {
+        remember(stage.clientId) { viewModel.resolveClientDetailImmediate(stage.clientId) }
+    }
+
+    if (detail != null) {
+        ClientProfileScreen(
+            detail = detail,
+            enabledServices = enabledServices,
+            sourceCardKey = stage.sourceCardKey,
+            reduceMotion = reduceMotion,
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope,
+            onBack = viewModel::navigateBackFromProfile,
+            onStartFromPriorSession = { category, linkedAppt, sharedRefKey, refVisitId ->
+                viewModel.openFreshVisitWorkspace(
+                    clientId = detail.client.id,
+                    linkedAppointment = linkedAppt,
+                    serviceCategory = category,
+                    startedFromPriorSession = refVisitId != null ||
+                        detail.latestCompletedVisitFor(category) != null,
+                    sharedReferenceKey = sharedRefKey,
+                    referenceVisitId = refVisitId
+                )
+            },
+            onBookNewAppointment = {
+                viewModel.openNewAppointmentSheet(clientId = detail.client.id)
+            },
+            onOpenPhotoLightbox = viewModel::openPhotoLightbox,
+            onSettleVisitBalance = { visitId, remaining ->
+                viewModel.settleBalance(
+                    visitId = visitId,
+                    remainingAmount = remaining,
+                    method = PaymentMethod.CARD_POS
+                )
+            },
+            settlingVisitIds = settlingVisitIds,
+            listState = listState
+        )
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun FreshVisitStageHost(
+    viewModel: RozetViewModel,
+    stage: AppStage.FreshVisit,
+    reduceMotion: Boolean,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope
+) {
+    val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
+    val allClients by viewModel.allClients.collectAsStateWithLifecycle()
+    val allVisits by viewModel.allVisits.collectAsStateWithLifecycle()
+    val allAppointments by viewModel.allAppointments.collectAsStateWithLifecycle()
+    val isSubmittingVisit by viewModel.isSubmittingVisit.collectAsStateWithLifecycle()
+
+    FreshVisitStudioCanvas(
+        workspace = stage.workspace,
+        enabledServices = enabledServices,
+        clients = allClients,
+        allVisits = allVisits,
+        allAppointments = allAppointments,
+        isSubmitting = isSubmittingVisit,
+        reduceMotion = reduceMotion,
+        sharedTransitionScope = sharedScopeOr(sharedTransitionScope),
+        animatedVisibilityScope = animatedVisibilityScope,
+        onDismiss = viewModel::closeFreshVisitWorkspace,
+        onOpenPhotoLightbox = viewModel::openPhotoLightbox,
+        onSubmit = viewModel::submitFreshVisit
+    )
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+private fun sharedScopeOr(scope: SharedTransitionScope): SharedTransitionScope = scope
+
+@Composable
+private fun LightboxOverlayHost(
+    viewModel: RozetViewModel,
+    reduceMotion: Boolean
+) {
+    val lightboxPhoto by viewModel.lightboxPhoto.collectAsStateWithLifecycle()
+    FullScreenPhotoLightboxOverlay(
+        lightboxPhoto = lightboxPhoto,
+        reduceMotion = reduceMotion,
+        onDismiss = viewModel::dismissPhotoLightbox
+    )
+}
+
+@Composable
+private fun ActiveSheetsHost(viewModel: RozetViewModel) {
+    val activeSheet by viewModel.activeSheet.collectAsStateWithLifecycle()
+    val isMyServicesSheetOpen by viewModel.isMyServicesSheetOpen.collectAsStateWithLifecycle()
+    val isThemeSheetOpen by viewModel.isThemeSheetOpen.collectAsStateWithLifecycle()
+    val enabledServices by viewModel.enabledServices.collectAsStateWithLifecycle()
+
     when (val sheet = activeSheet) {
         StudioSheet.None -> Unit
-        is StudioSheet.NewAppointment -> NewAppointmentBottomSheet(
-            clients = allClients,
-            enabledServices = enabledServices,
-            preselectedClientId = sheet.preselectedClientId,
-            isSaving = isSavingAppointment,
-            onDismiss = viewModel::dismissSheet,
-            onSave = viewModel::saveAppointment
-        )
+        is StudioSheet.NewAppointment -> {
+            val allClients by viewModel.allClients.collectAsStateWithLifecycle()
+            val isSavingAppointment by viewModel.isSavingAppointment.collectAsStateWithLifecycle()
+            NewAppointmentBottomSheet(
+                clients = allClients,
+                enabledServices = enabledServices,
+                preselectedClientId = sheet.preselectedClientId,
+                isSaving = isSavingAppointment,
+                onDismiss = viewModel::dismissSheet,
+                onSave = viewModel::saveAppointment
+            )
+        }
 
-        StudioSheet.NewClient -> NewClientBottomSheet(
-            enabledServices = enabledServices,
-            isSaving = isSavingClient,
-            onDismiss = viewModel::dismissSheet,
-            onSave = viewModel::saveNewClient
-        )
+        StudioSheet.NewClient -> {
+            val isSavingClient by viewModel.isSavingClient.collectAsStateWithLifecycle()
+            NewClientBottomSheet(
+                enabledServices = enabledServices,
+                isSaving = isSavingClient,
+                onDismiss = viewModel::dismissSheet,
+                onSave = viewModel::saveNewClient
+            )
+        }
     }
 
     if (isMyServicesSheetOpen) {
@@ -385,12 +580,12 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
         )
     }
 
-    // Full-screen Lookbook / Reference Photo Lightbox
-    lightboxPhoto?.let { (visit, clientName) ->
-        FullScreenPhotoLightbox(
-            visit = visit,
-            clientName = clientName,
-            onDismiss = viewModel::dismissPhotoLightbox
+    if (isThemeSheetOpen) {
+        val currentTheme by viewModel.selectedTheme.collectAsStateWithLifecycle()
+        MojoliThemeBottomSheet(
+            currentTheme = currentTheme,
+            onSelectTheme = viewModel::selectTheme,
+            onDismiss = viewModel::dismissThemeSheet
         )
     }
 }

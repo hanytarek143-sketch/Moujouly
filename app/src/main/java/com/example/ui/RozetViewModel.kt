@@ -20,6 +20,7 @@ import com.example.data.repository.PaymentWithClient
 import com.example.data.repository.PendingDepositItem
 import com.example.data.repository.RozetRepository
 import com.example.ui.components.StudioTab
+import com.example.ui.theme.MojoliThemePreset
 import com.example.util.PersianFormatters
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -106,6 +107,14 @@ class RozetViewModel(
 
     private val _isMyServicesSheetOpen = MutableStateFlow(false)
     val isMyServicesSheetOpen: StateFlow<Boolean> = _isMyServicesSheetOpen.asStateFlow()
+
+    private val _selectedTheme = MutableStateFlow(
+        MojoliThemePreset.fromId(initialProfessionConfig.selectedThemeId)
+    )
+    val selectedTheme: StateFlow<MojoliThemePreset> = _selectedTheme.asStateFlow()
+
+    private val _isThemeSheetOpen = MutableStateFlow(false)
+    val isThemeSheetOpen: StateFlow<Boolean> = _isThemeSheetOpen.asStateFlow()
 
     private var demoDatabase: RozetDatabase? = null
     private val _demoRepository = MutableStateFlow<RozetRepository?>(null)
@@ -209,8 +218,7 @@ class RozetViewModel(
         .flatMapLatest { it.paymentsWithClients }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Derived synchronously from already-warm StateFlows so frame 0 of SharedTransitionLayout
-    // renders the ClientProfile header immediately with zero null-frame gap.
+    // Derived synchronously from already-warm StateFlows so ClientProfile stays reactive
     val selectedClientDetail: StateFlow<ClientDetail?> = combine(
         activeProfileClientId,
         allClients,
@@ -218,11 +226,37 @@ class RozetViewModel(
         allAppointments,
         paymentsWithClients
     ) { clientId, clients, visits, appointments, paymentItems ->
-        if (clientId == null) return@combine null
-        val client = clients.firstOrNull { it.id == clientId } ?: return@combine null
+        buildClientDetail(clientId, clients, visits, appointments, paymentItems)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /**
+     * Synchronous Frame-0 lookup from warm StateFlows so SharedTransitionLayout NEVER sees a
+     * null-frame gap on the first frame of opening or returning to ClientProfileScreen.
+     */
+    fun resolveClientDetailImmediate(clientId: Long): ClientDetail? {
+        val current = selectedClientDetail.value
+        if (current != null && current.client.id == clientId) return current
+        return buildClientDetail(
+            clientId = clientId,
+            clients = allClients.value,
+            visits = allVisits.value,
+            appointments = allAppointments.value,
+            paymentItems = paymentsWithClients.value
+        )
+    }
+
+    private fun buildClientDetail(
+        clientId: Long?,
+        clients: List<ClientEntity>,
+        visits: List<VisitEntity>,
+        appointments: List<AppointmentEntity>,
+        paymentItems: List<PaymentWithClient>
+    ): ClientDetail? {
+        if (clientId == null) return null
+        val client = clients.firstOrNull { it.id == clientId } ?: return null
         val clientVisits = visits.filter { it.clientId == clientId }
         val clientPayments = paymentItems.filter { it.payment.clientId == clientId }.map { it.payment }
-        ClientDetail(
+        return ClientDetail(
             client = client,
             visits = clientVisits,
             appointments = appointments.filter { it.clientId == clientId },
@@ -230,7 +264,7 @@ class RozetViewModel(
             totalSpent = clientPayments.sumOf { it.amount },
             unpaidBalance = clientVisits.sumOf { (it.totalPrice - it.paidAmount).coerceAtLeast(0L) }
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    }
 
     /**
      * Enters isolated Optional Demo Mode with an in-memory database.
@@ -308,6 +342,9 @@ class RozetViewModel(
     }
 
     fun openClientProfile(clientId: Long, sourceCardKey: String) {
+        val current = _appStage.value
+        if (current is AppStage.ClientProfile && current.clientId == clientId) return
+        if (current is AppStage.FreshVisit && _isSubmittingVisit.value) return
         _isQuickMenuOpen.value = false
         _appStage.value = AppStage.ClientProfile(
             clientId = clientId,
@@ -316,7 +353,20 @@ class RozetViewModel(
     }
 
     fun navigateBackFromProfile() {
+        if (_appStage.value !is AppStage.ClientProfile) return
         _appStage.value = AppStage.MainTabs
+    }
+
+    fun handleMainTabsBack(): Boolean {
+        if (_isQuickMenuOpen.value) {
+            _isQuickMenuOpen.value = false
+            return true
+        }
+        if (_selectedTab.value != StudioTab.TODAY) {
+            _selectedTab.value = StudioTab.TODAY
+            return true
+        }
+        return false
     }
 
     fun openFreshVisitWorkspace(
@@ -327,6 +377,7 @@ class RozetViewModel(
         sharedReferenceKey: String? = null,
         referenceVisitId: Long? = null
     ) {
+        if (_appStage.value is AppStage.FreshVisit) return
         _isQuickMenuOpen.value = false
         val currentProfile = _appStage.value as? AppStage.ClientProfile
         val activeServices = _enabledServices.value.ifEmpty { listOf(ServiceCategory.NAIL) }
@@ -360,6 +411,22 @@ class RozetViewModel(
         _isMyServicesSheetOpen.value = false
     }
 
+    fun openThemeSheet() {
+        _isQuickMenuOpen.value = false
+        _isThemeSheetOpen.value = true
+    }
+
+    fun dismissThemeSheet() {
+        _isThemeSheetOpen.value = false
+    }
+
+    fun selectTheme(preset: MojoliThemePreset) {
+        if (_selectedTheme.value == preset) return
+        professionStore.saveSelectedTheme(preset.id)
+        _selectedTheme.value = preset
+        _snackbarMessage.value = "تم «${preset.persianTitle}» روی موژولی اعمال شد ✨"
+    }
+
     fun saveSelectedServices(selected: List<String>, fromOnboarding: Boolean = false) {
         val normalized = ServiceCatalog.normalizeEnabled(selected)
         if (normalized.isEmpty()) {
@@ -379,8 +446,8 @@ class RozetViewModel(
 
     fun closeFreshVisitWorkspace() {
         if (_isSubmittingVisit.value) return
-        val current = _appStage.value as? AppStage.FreshVisit
-        _appStage.value = if (current?.returnToClientId != null && current.returnCardKey != null) {
+        val current = _appStage.value as? AppStage.FreshVisit ?: return
+        _appStage.value = if (current.returnToClientId != null && current.returnCardKey != null) {
             AppStage.ClientProfile(
                 clientId = current.returnToClientId,
                 sourceCardKey = current.returnCardKey

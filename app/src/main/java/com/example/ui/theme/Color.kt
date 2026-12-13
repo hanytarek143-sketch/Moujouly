@@ -1,39 +1,84 @@
 package com.example.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 
-// Editorial Porcelain, Velvet Mulberry & Champagne Gold Palette
-val SilkPorcelain = Color(0xFFFDF8F5)
-val IvoryCard = Color(0xFFFFFFFF)
-val SoftBlushSurface = Color(0xFFF8EBE7)
-val ChampagneTint = Color(0xFFF6ECE3)
-val RoseSandBorder = Color(0xFFEBDAD4)
+// Dynamic theme-aware tokens backed by LocalMojoliPalette so switching themes
+// updates every screen, surface, dock, gradient, card, chip, and border coherently.
+val SilkPorcelain: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.background
 
-val VelvetMulberry = Color(0xFF9C2E53)
-val DeepMulberry = Color(0xFF771D3C)
-val RosePetalContainer = Color(0xFFFCE2EB)
-val OnRosePetal = Color(0xFF5D132E)
+val IvoryCard: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.card
 
-val TerracottaBlush = Color(0xFFC9685D)
-val TerracottaContainer = Color(0xFFFCE9E6)
-val OnTerracottaContainer = Color(0xFF6B251D)
+val SoftBlushSurface: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.softSurface
 
-val ChampagneGold = Color(0xFFB38144)
-val ChampagneGoldContainer = Color(0xFFFAF0E1)
-val OnChampagneGold = Color(0xFF5C3E18)
+val ChampagneTint: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.champagneTint
 
-val EspressoPlumInk = Color(0xFF28151E)
-val MauveTaupeText = Color(0xFF705962)
-val SoftMauveHint = Color(0xFF9D858E)
+val RoseSandBorder: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.border
 
-val VelvetDockBg = Color(0xFF2B1620)
-val VelvetDockLight = Color(0xFF3E202E)
-val PearlOnDock = Color(0xFFF3E2E8)
+val VelvetMulberry: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.primary
 
-// Semantic Status Colors
-val SageGreen = Color(0xFF2F7657)
-val SageContainer = Color(0xFFE6F4EC)
-val AmberHoney = Color(0xFFA86C24)
+val DeepMulberry: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.deepPrimary
+
+val RosePetalContainer: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.primaryContainer
+
+val OnRosePetal: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.onPrimaryContainer
+
+val TerracottaBlush: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.secondary
+
+val TerracottaContainer: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.secondaryContainer
+
+val OnTerracottaContainer: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.onSecondaryContainer
+
+val ChampagneGold: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.tertiary
+
+val ChampagneGoldContainer: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.tertiaryContainer
+
+val OnChampagneGold: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.onTertiaryContainer
+
+val EspressoPlumInk: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.ink
+
+val MauveTaupeText: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.mutedText
+
+val SoftMauveHint: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.hintText
+
+val VelvetDockBg: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.dockBg
+
+val VelvetDockMid: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.dockMid
+
+val VelvetDockLight: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.dockLight
+
+val VelvetCanopyCard: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.canopyCard
+
+val PearlOnDock: Color
+    @Composable @ReadOnlyComposable get() = LocalMojoliPalette.current.pearlOnDock
+
+// Semantic Status Colors (consistent and high-contrast across all salon themes)
+val SageGreen = Color(0xFF2A6F52)
+val SageContainer = Color(0xFFE5F4EC)
+val AmberHoney = Color(0xFF9E641E)
 val AmberContainer = Color(0xFFFDF3E2)
-val CoralAlert = Color(0xFFB84438)
+val CoralAlert = Color(0xFFB53F33)
 val CoralAlertContainer = Color(0xFFFCEAE8)

@@ -11,8 +11,12 @@ import com.example.data.local.RozetDatabase
 import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.util.PersianFormatters
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import java.util.UUID
 
 data class AppointmentWithClient(
@@ -95,7 +99,10 @@ data class FreshVisitSubmission(
     val paymentNote: String = ""
 )
 
-class RozetRepository(private val dao: RozetDao) {
+class RozetRepository(
+    private val dao: RozetDao,
+    private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default
+) {
 
     /**
      * Only invoked on an isolated Demo Mode repository — NEVER on the real studio ledger!
@@ -104,7 +111,7 @@ class RozetRepository(private val dao: RozetDao) {
         RozetDatabase.seedDemoData(dao)
     }
 
-    val allClients: Flow<List<ClientEntity>> = dao.observeClients()
+    val allClients: Flow<List<ClientEntity>> = dao.observeClients().distinctUntilChanged()
 
     val clientSummaries: Flow<List<ClientSummary>> = combine(
         dao.observeClients(),
@@ -129,7 +136,7 @@ class RozetRepository(private val dao: RozetDao) {
                 serviceCategories = clientVisits.map { it.serviceCategory }.toSet()
             )
         }
-    }
+    }.flowOn(computationDispatcher).distinctUntilChanged()
 
     fun observeAppointmentsForDate(dateKey: String): Flow<List<AppointmentWithClient>> = combine(
         dao.observeAppointmentsByDate(dateKey),
@@ -151,7 +158,7 @@ class RozetRepository(private val dao: RozetDao) {
                 lastSameServiceVisit = lastSameService
             )
         }
-    }
+    }.flowOn(computationDispatcher).distinctUntilChanged()
 
     fun observeClientDetail(clientId: Long): Flow<ClientDetail?> = combine(
         dao.observeClientById(clientId),
@@ -172,11 +179,11 @@ class RozetRepository(private val dao: RozetDao) {
                 unpaidBalance = visits.sumOf { (it.totalPrice - it.paidAmount).coerceAtLeast(0L) }
             )
         }
-    }
+    }.flowOn(computationDispatcher).distinctUntilChanged()
 
-    val allVisits: Flow<List<VisitEntity>> = dao.observeAllVisits()
+    val allVisits: Flow<List<VisitEntity>> = dao.observeAllVisits().distinctUntilChanged()
 
-    val allAppointments: Flow<List<AppointmentEntity>> = dao.observeAllAppointments()
+    val allAppointments: Flow<List<AppointmentEntity>> = dao.observeAllAppointments().distinctUntilChanged()
 
     val pendingDeposits: Flow<List<PendingDepositItem>> = combine(
         dao.observeAllAppointments(),
@@ -193,7 +200,7 @@ class RozetRepository(private val dao: RozetDao) {
                 val client = clientMap[appt.clientId] ?: return@mapNotNull null
                 PendingDepositItem(appointment = appt, clientName = client.fullName)
             }
-    }
+    }.flowOn(computationDispatcher).distinctUntilChanged()
 
     val paymentsWithClients: Flow<List<PaymentWithClient>> = combine(
         dao.observeAllPayments(),
@@ -208,7 +215,7 @@ class RozetRepository(private val dao: RozetDao) {
                 clientPhotoRef = client?.coverPhotoRef
             )
         }
-    }
+    }.flowOn(computationDispatcher).distinctUntilChanged()
 
     suspend fun recordVisitAndPayment(
         submission: FreshVisitSubmission,

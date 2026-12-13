@@ -20,9 +20,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -45,11 +49,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.PaymentMethod
 import com.example.data.local.VisitEntity
 import com.example.data.repository.PaymentWithClient
 import com.example.data.repository.PendingDepositItem
 import com.example.ui.components.DemoModeBanner
+import com.example.ui.components.MojoliEditorialIllustration
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
@@ -59,6 +65,7 @@ import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.DeepMulberry
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.LocalMojoliPalette
 import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.RosePetalContainer
@@ -85,6 +92,7 @@ fun FinanceLedgerScreen(
     onSelectMethodFilter: (String?) -> Unit,
     onOpenClientProfile: (clientId: Long, sourceCardKey: String) -> Unit,
     onExitDemoMode: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val todayKey = remember { PersianFormatters.todayDateKey() }
@@ -113,7 +121,13 @@ fun FinanceLedgerScreen(
         else payments.filter { it.payment.method == selectedMethodFilter }
     }
 
+    val palette = LocalMojoliPalette.current
+    val revenueHeroBrush = remember(palette) {
+        Brush.linearGradient(colors = listOf(palette.dockBg, palette.dockMid, palette.deepPrimary))
+    }
+
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(SilkPorcelain)
@@ -127,12 +141,12 @@ fun FinanceLedgerScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (isDemoMode) {
-            item(key = "demo_banner") {
+            item(key = "demo_banner", contentType = "banner") {
                 DemoModeBanner(onExitDemoMode = onExitDemoMode)
             }
         }
 
-        item(key = "finance_header") {
+        item(key = "finance_header", contentType = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "گزارش دریافتی‌ها بر اساس تاریخ واقعی پرداخت",
@@ -147,7 +161,7 @@ fun FinanceLedgerScreen(
             }
         }
 
-        item(key = "revenue_hero") {
+        item(key = "revenue_hero", contentType = "hero") {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(28.dp),
@@ -157,11 +171,7 @@ fun FinanceLedgerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(VelvetDockBg, Color(0xFF451A2E), DeepMulberry)
-                            )
-                        )
+                        .background(revenueHeroBrush)
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -350,19 +360,22 @@ fun FinanceLedgerScreen(
                         label = "کارت‌خوان",
                         amount = posTotal,
                         total = totalCollected,
-                        barColor = VelvetMulberry
+                        barColor = VelvetMulberry,
+                        reduceMotion = reduceMotion
                     )
                     PaymentMethodBarRow(
                         label = "کارت‌به‌کارت",
                         amount = transferTotal,
                         total = totalCollected,
-                        barColor = ChampagneGold
+                        barColor = ChampagneGold,
+                        reduceMotion = reduceMotion
                     )
                     PaymentMethodBarRow(
                         label = "نقدی",
                         amount = cashTotal,
                         total = totalCollected,
-                        barColor = SageGreen
+                        barColor = SageGreen,
+                        reduceMotion = reduceMotion
                     )
                 }
             }
@@ -413,10 +426,19 @@ fun FinanceLedgerScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(22.dp),
+                            .padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        MojoliEditorialIllustration(
+                            drawableRes = R.drawable.img_empty_finance_1797154210729,
+                            contentDescription = "تصویرسازی دفتر مالی خالی",
+                            aspectRatio = 4f / 3f,
+                            cornerRadius = 20.dp,
+                            modifier = Modifier
+                                .fillMaxWidth(0.68f)
+                                .testTag("finance_empty_illustration")
+                        )
                         Text(
                             text = "هنوز دریافتی در این بخش ثبت نشده است",
                             style = MaterialTheme.typography.titleSmall,
@@ -431,7 +453,11 @@ fun FinanceLedgerScreen(
                 }
             }
         } else {
-            items(filteredPayments, key = { it.payment.id }) { item ->
+            items(
+                items = filteredPayments,
+                key = { it.payment.id },
+                contentType = { "payment_card" }
+            ) { item ->
                 val paymentCardKey = "payment_${item.payment.id}"
                 PaymentLedgerCard(
                     item = item,
@@ -451,12 +477,13 @@ private fun PaymentMethodBarRow(
     label: String,
     amount: Long,
     total: Long,
-    barColor: Color
+    barColor: Color,
+    reduceMotion: Boolean
 ) {
     val targetFraction = if (total > 0L) (amount.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
     val animatedFraction by animateFloatAsState(
         targetValue = targetFraction,
-        animationSpec = tween(420),
+        animationSpec = tween(if (reduceMotion) 80 else 360),
         label = "bar_$label"
     )
 
@@ -512,17 +539,24 @@ private fun PaymentLedgerCard(
         else -> Icons.Rounded.Payments
     }
 
+    val cardShape = remember { RoundedCornerShape(22.dp) }
+    val avatarShape = remember { RoundedCornerShape(15.dp) }
+
     with(sharedTransitionScope) {
         val cardSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "card_container_$cardKey"),
             animatedVisibilityScope = animatedVisibilityScope,
+            enter = fadeIn(tween(190)),
+            exit = fadeOut(tween(150)),
             boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            clipInOverlayDuringTransition = OverlayClip(cardShape)
         )
         val photoSharedMod = if (reduceMotion) Modifier else Modifier.sharedElement(
             state = rememberSharedContentState(key = "client_photo_$cardKey"),
             animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+            clipInOverlayDuringTransition = OverlayClip(avatarShape)
         )
         val nameSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "client_name_$cardKey"),
@@ -534,10 +568,10 @@ private fun PaymentLedgerCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(cardSharedMod)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(cardShape)
                 .clickable(onClick = onClick)
                 .testTag("payment_card_${payment.id}"),
-            shape = RoundedCornerShape(22.dp),
+            shape = cardShape,
             color = IvoryCard,
             border = BorderStroke(1.dp, RoseSandBorder)
         ) {
@@ -551,10 +585,11 @@ private fun PaymentLedgerCard(
                 NailWorkPhoto(
                     photoRef = item.clientPhotoRef,
                     contentDescription = item.clientName,
+                    decodeSizePx = 200,
                     modifier = Modifier
                         .size(50.dp)
                         .then(photoSharedMod)
-                        .clip(RoundedCornerShape(15.dp))
+                        .clip(avatarShape)
                 )
 
                 Column(

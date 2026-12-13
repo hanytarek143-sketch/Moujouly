@@ -7,6 +7,11 @@ import java.util.Locale
 
 object PersianFormatters {
     private val persianDigits = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
+    private val jalaliMonthNames = arrayOf(
+        "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+        "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"
+    )
+    private val gregorianDaysInMonth = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
 
     fun toPersianDigits(input: String): String {
         val sb = StringBuilder(input.length)
@@ -43,15 +48,16 @@ object PersianFormatters {
     fun formatToman(amount: Long): String = "${formatNumber(amount)} تومان"
 
     fun parseTomanInput(raw: String): Long {
-        val ascii = raw.mapNotNull { ch ->
+        if (raw.isEmpty()) return 0L
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
             when {
-                ch in '0'..'9' -> ch
-                ch in '۰'..'۹' -> ('0' + (ch - '۰'))
-                ch in '٠'..'٩' -> ('0' + (ch - '٠'))
-                else -> null
+                ch in '0'..'9' -> sb.append(ch)
+                ch in '۰'..'۹' -> sb.append(('0' + (ch - '۰')))
+                ch in '٠'..'٩' -> sb.append(('0' + (ch - '٠')))
             }
-        }.joinToString("")
-        return ascii.toLongOrNull() ?: 0L
+        }
+        return if (sb.isEmpty()) 0L else sb.toString().toLongOrNull() ?: 0L
     }
 
     fun todayDateKey(): String {
@@ -94,10 +100,6 @@ object PersianFormatters {
         val gd = cal.get(Calendar.DAY_OF_MONTH)
         val (jy, jm, jd) = gregorianToJalali(gy, gm, gd)
 
-        val monthNames = arrayOf(
-            "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
-            "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"
-        )
         val weekday = when (cal.get(Calendar.DAY_OF_WEEK)) {
             Calendar.SATURDAY -> "شنبه"
             Calendar.SUNDAY -> "یکشنبه"
@@ -109,7 +111,7 @@ object PersianFormatters {
             else -> ""
         }
 
-        val monthName = monthNames[(jm - 1).coerceIn(0, 11)]
+        val monthName = jalaliMonthNames[(jm - 1).coerceIn(0, 11)]
         val dayStr = toPersianDigits(jd)
         val yearStr = toPersianDigits(jy)
         return buildString {
@@ -128,9 +130,8 @@ object PersianFormatters {
     }
 
     private fun gregorianToJalali(gy: Int, gm: Int, gd: Int): Triple<Int, Int, Int> {
-        val gDaysInMonth = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
         val gy2 = if (gm > 2) gy + 1 else gy
-        var days = 355666 + (365 * gy) + ((gy2 + 3) / 4) - ((gy2 + 99) / 100) + ((gy2 + 399) / 400) + gd + gDaysInMonth[gm - 1]
+        var days = 355666 + (365 * gy) + ((gy2 + 3) / 4) - ((gy2 + 99) / 100) + ((gy2 + 399) / 400) + gd + gregorianDaysInMonth[gm - 1]
         var jy = -1595 + (33 * (days / 12053))
         days %= 12053
         jy += 4 * (days / 1461)

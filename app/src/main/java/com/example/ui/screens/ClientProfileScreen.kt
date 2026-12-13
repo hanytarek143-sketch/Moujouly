@@ -7,9 +7,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -31,9 +35,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -73,6 +79,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.AppointmentEntity
 import com.example.data.local.PaymentMethod
 import com.example.data.local.PaymentStatus
@@ -80,6 +87,7 @@ import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.data.repository.ClientDetail
+import com.example.ui.components.MojoliEditorialIllustration
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
@@ -93,6 +101,7 @@ import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.DeepMulberry
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.LocalMojoliPalette
 import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.OnRosePetal
@@ -127,6 +136,7 @@ fun ClientProfileScreen(
     onOpenPhotoLightbox: (VisitEntity, String) -> Unit,
     onSettleVisitBalance: (Long, Long) -> Unit,
     settlingVisitIds: Set<Long> = emptySet(),
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -164,12 +174,32 @@ fun ClientProfileScreen(
     }
     val hasAllergy = client.allergyNote.isNotBlank() && client.allergyNote != "حساسیت ندارد"
 
+    val palette = LocalMojoliPalette.current
+    val heroCardShape = remember { RoundedCornerShape(28.dp) }
+    val heroPhotoShape = remember { RoundedCornerShape(22.dp) }
+    val launcherCardShape = remember { RoundedCornerShape(28.dp) }
+    val launcherPhotoShape = remember { RoundedCornerShape(16.dp) }
+    val launcherGradient = remember(palette) {
+        Brush.linearGradient(colors = listOf(palette.dockBg, palette.dockMid, palette.deepPrimary))
+    }
+    val galleryScrim = remember(palette) {
+        Brush.verticalGradient(
+            colors = listOf(Color.Transparent, Color.Transparent, palette.dockBg.copy(alpha = 0.85f))
+        )
+    }
+    val stickyCtaScrim = remember(palette) {
+        Brush.verticalGradient(
+            colors = listOf(Color.Transparent, palette.background.copy(alpha = 0.92f), palette.background)
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(SilkPorcelain)
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
@@ -181,7 +211,7 @@ fun ClientProfileScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "top_bar") {
+            item(key = "top_bar", contentType = "top_bar") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -242,18 +272,22 @@ fun ClientProfileScreen(
             }
 
             // Client Identity & Metrics Card — Motion #1 Destination (Tapped Card -> Profile Header)
-            item(key = "client_hero") {
+            item(key = "client_hero", contentType = "client_hero") {
                 with(sharedTransitionScope) {
                     val heroCardMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
                         sharedContentState = rememberSharedContentState(key = "card_container_$sourceCardKey"),
                         animatedVisibilityScope = animatedVisibilityScope,
+                        enter = fadeIn(tween(190)),
+                        exit = fadeOut(tween(150)),
                         boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
-                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                        clipInOverlayDuringTransition = OverlayClip(heroCardShape)
                     )
                     val heroPhotoMod = if (reduceMotion) Modifier else Modifier.sharedElement(
                         state = rememberSharedContentState(key = "client_photo_$sourceCardKey"),
                         animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+                        boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+                        clipInOverlayDuringTransition = OverlayClip(heroPhotoShape)
                     )
                     val heroNameMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
                         sharedContentState = rememberSharedContentState(key = "client_name_$sourceCardKey"),
@@ -265,7 +299,7 @@ fun ClientProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(heroCardMod),
-                        shape = RoundedCornerShape(28.dp),
+                        shape = heroCardShape,
                         color = IvoryCard,
                         border = BorderStroke(1.dp, RoseSandBorder)
                     ) {
@@ -279,12 +313,13 @@ fun ClientProfileScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 NailWorkPhoto(
-                                    photoRef = detail.galleryItems.firstOrNull()?.photoRef ?: client.coverPhotoRef,
+                                    photoRef = client.coverPhotoRef ?: detail.galleryItems.firstOrNull()?.photoRef,
                                     contentDescription = client.fullName,
+                                    decodeSizePx = 240,
                                     modifier = Modifier
                                         .size(76.dp)
                                         .then(heroPhotoMod)
-                                        .clip(RoundedCornerShape(22.dp))
+                                        .clip(heroPhotoShape)
                                 )
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -407,19 +442,23 @@ fun ClientProfileScreen(
             }
 
             // SIGNATURE CARD: "از جلسهٔ قبلی شروع کن" — Motion #2 Origin (Morphs directly into Top Reference Ribbon!)
-            item(key = "start_from_previous_card") {
+            item(key = "start_from_previous_card", contentType = "prior_launcher") {
                 val launcherRefKey = "launcher_${client.id}"
                 with(sharedTransitionScope) {
                     val refCardMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
                         sharedContentState = rememberSharedContentState(key = "ref_card_$launcherRefKey"),
                         animatedVisibilityScope = animatedVisibilityScope,
+                        enter = fadeIn(tween(190)),
+                        exit = fadeOut(tween(150)),
                         boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
-                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                        clipInOverlayDuringTransition = OverlayClip(launcherCardShape)
                     )
                     val refPhotoMod = if (reduceMotion) Modifier else Modifier.sharedElement(
                         state = rememberSharedContentState(key = "ref_photo_$launcherRefKey"),
                         animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+                        boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
+                        clipInOverlayDuringTransition = OverlayClip(launcherPhotoShape)
                     )
                     val refTitleMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
                         sharedContentState = rememberSharedContentState(key = "ref_title_$launcherRefKey"),
@@ -432,18 +471,14 @@ fun ClientProfileScreen(
                             .fillMaxWidth()
                             .then(refCardMod)
                             .testTag("profile_prior_session_launcher"),
-                        shape = RoundedCornerShape(28.dp),
+                        shape = launcherCardShape,
                         color = VelvetDockBg,
                         shadowElevation = 6.dp
                     ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
-                                )
-                            )
+                            .background(launcherGradient)
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -486,7 +521,10 @@ fun ClientProfileScreen(
 
                         AnimatedContent(
                             targetState = lastSameServiceVisit,
-                            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(140)) },
+                            transitionSpec = {
+                                if (reduceMotion) fadeIn(tween(90)) togetherWith fadeOut(tween(80))
+                                else fadeIn(tween(190)) togetherWith fadeOut(tween(130))
+                            },
                             label = "profile_reference_preview"
                         ) { refVisit ->
                             if (refVisit != null) {
@@ -500,10 +538,11 @@ fun ClientProfileScreen(
                                             NailWorkPhoto(
                                                 photoRef = refVisit.photoRef,
                                                 contentDescription = refVisit.serviceTitle,
+                                                decodeSizePx = 220,
                                                 modifier = Modifier
                                                     .size(64.dp)
                                                     .then(refPhotoMod)
-                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .clip(launcherPhotoShape)
                                                     .clickable { onOpenPhotoLightbox(refVisit, client.fullName) }
                                             )
                                         }
@@ -679,20 +718,13 @@ fun ClientProfileScreen(
                                         NailWorkPhoto(
                                             photoRef = visit.photoRef,
                                             contentDescription = visit.serviceTitle,
+                                            decodeSizePx = 460,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        colors = listOf(
-                                                            Color.Transparent,
-                                                            Color.Transparent,
-                                                            VelvetDockBg.copy(alpha = 0.85f)
-                                                        )
-                                                    )
-                                                )
+                                                .background(galleryScrim)
                                         )
                                         Column(
                                             modifier = Modifier
@@ -757,23 +789,45 @@ fun ClientProfileScreen(
                 item(key = "empty_visits") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = IvoryCard,
                         border = BorderStroke(1.dp, RoseSandBorder)
                     ) {
-                        Text(
-                            text = "این مشتری هنوز سابقهٔ مراجعه‌ای ندارد. با دکمهٔ پایین می‌توانید اولین مراجعه را ثبت کنید.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MauveTaupeText,
-                            modifier = Modifier.padding(18.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            MojoliEditorialIllustration(
+                                drawableRes = R.drawable.img_empty_visits_1797154209730,
+                                contentDescription = "تصویرسازی سابقهٔ خالی مشتری",
+                                aspectRatio = 4f / 3f,
+                                cornerRadius = 18.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.64f)
+                                    .testTag("profile_empty_visits_illustration")
+                            )
+                            Text(
+                                text = "این مشتری هنوز سابقهٔ مراجعه‌ای ندارد",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = EspressoPlumInk
+                            )
+                            Text(
+                                text = "با دکمهٔ پایین می‌توانید اولین مراجعه را ثبت کنید تا سوابق و عکس‌ها از همین‌جا محفوظ بمانند.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MauveTaupeText
+                            )
+                        }
                     }
                 }
             } else {
                 val totalVisits = detail.visits.size
                 itemsIndexed(
                     items = detail.visits,
-                    key = { _, visit -> visit.id }
+                    key = { _, visit -> visit.id },
+                    contentType = { _, _ -> "visit_history_card" }
                 ) { index, visit ->
                     val visitNumber = totalVisits - index
                     val historyRefKey = "history_${visit.id}"
@@ -812,23 +866,26 @@ fun ClientProfileScreen(
             }
         }
 
-        // One-Handed Sticky Floating CTA
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            SilkPorcelain.copy(alpha = 0.92f),
-                            SilkPorcelain
-                        )
+        // One-Handed Sticky Floating CTA — glides in on open and tucks back smoothly on return
+        with(animatedVisibilityScope) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .animateEnterExit(
+                        enter = if (reduceMotion) fadeIn(tween(100)) else slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            initialOffsetY = { it / 2 }
+                        ) + fadeIn(tween(190)),
+                        exit = if (reduceMotion) fadeOut(tween(80)) else slideOutVertically(
+                            animationSpec = tween(160),
+                            targetOffsetY = { it / 2 }
+                        ) + fadeOut(tween(130))
                     )
-                )
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
-        ) {
+                    .background(stickyCtaScrim)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
             Button(
                 onClick = {
                     onStartFromPriorSession(
@@ -869,6 +926,7 @@ fun ClientProfileScreen(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
+            }
             }
         }
     }
@@ -970,17 +1028,24 @@ private fun VisitHistoryCard(
         extractTechnicalChipsForVisit(visit)
     }
 
+    val historyCardShape = remember { RoundedCornerShape(24.dp) }
+    val historyPhotoShape = remember { RoundedCornerShape(16.dp) }
+
     with(sharedTransitionScope) {
         val cardRefMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "ref_card_$historyRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
+            enter = fadeIn(tween(190)),
+            exit = fadeOut(tween(150)),
             boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            clipInOverlayDuringTransition = OverlayClip(historyCardShape)
         )
         val photoRefMod = if (reduceMotion) Modifier else Modifier.sharedElement(
             state = rememberSharedContentState(key = "ref_photo_$historyRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
+            clipInOverlayDuringTransition = OverlayClip(historyPhotoShape)
         )
         val titleRefMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "ref_title_$historyRefKey"),
@@ -993,7 +1058,7 @@ private fun VisitHistoryCard(
                 .fillMaxWidth()
                 .then(cardRefMod)
                 .testTag("visit_history_card_${visit.id}"),
-            shape = RoundedCornerShape(24.dp),
+            shape = historyCardShape,
             color = IvoryCard,
             border = BorderStroke(1.dp, RoseSandBorder)
         ) {
@@ -1047,10 +1112,11 @@ private fun VisitHistoryCard(
                         NailWorkPhoto(
                             photoRef = visit.photoRef,
                             contentDescription = visit.serviceTitle,
+                            decodeSizePx = 220,
                             modifier = Modifier
                                 .size(64.dp)
                                 .then(photoRefMod)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(historyPhotoShape)
                                 .clickable(onClick = onOpenPhoto)
                         )
                     }

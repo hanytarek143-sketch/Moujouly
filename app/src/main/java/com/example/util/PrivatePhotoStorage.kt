@@ -45,14 +45,29 @@ object PrivatePhotoStorage {
         return photoRef.startsWith("/") || photoRef.startsWith("file://")
     }
 
-    fun resolvePrivateFileOrNull(photoRef: String?): File? {
+    /**
+     * Pure string-to-File parser with ZERO disk I/O — safe to call during Compose composition.
+     * Coil validates and decodes the file asynchronously on its I/O dispatcher.
+     */
+    fun parsePrivateFileOrNull(photoRef: String?): File? {
         if (photoRef.isNullOrBlank()) return null
         val path = when {
-            photoRef.startsWith("file://") -> Uri.parse(photoRef).path
+            photoRef.startsWith("file://") -> {
+                runCatching { java.net.URI(photoRef).path }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: photoRef.removePrefix("file://").takeIf { it.startsWith("/") }
+            }
             photoRef.startsWith("/") -> photoRef
             else -> null
         } ?: return null
-        val file = File(path)
+        return File(path)
+    }
+
+    /**
+     * Verifies existence on disk — call only from background I/O or tests, never from UI composition.
+     */
+    fun resolvePrivateFileOrNull(photoRef: String?): File? {
+        val file = parsePrivateFileOrNull(photoRef) ?: return null
         return if (file.exists() && file.length() > 0L) file else null
     }
 }

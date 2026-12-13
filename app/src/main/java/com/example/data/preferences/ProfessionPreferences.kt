@@ -3,20 +3,23 @@ package com.example.data.preferences
 import android.content.Context
 import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
+import com.example.ui.theme.MojoliThemePreset
 
 data class ProfessionConfig(
     val hasCompletedSetup: Boolean,
-    val enabledServices: List<String>
+    val enabledServices: List<String>,
+    val selectedThemeId: String = MojoliThemePreset.ROSE_CREAM.id
 )
 
 interface ProfessionStore {
     fun loadConfig(): ProfessionConfig
     fun saveSelectedServices(services: List<String>)
+    fun saveSelectedTheme(themeId: String)
 }
 
 /**
- * Lightweight SharedPreferences store for the specialist's active professions.
- * Reads synchronously on cold start so there is zero onboarding flicker.
+ * Lightweight SharedPreferences store for the specialist's active professions and chosen Mojoli theme.
+ * Reads synchronously on cold start so there is zero onboarding or theme flicker.
  */
 class SharedPreferencesProfessionStore(context: Context) : ProfessionStore {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -34,9 +37,11 @@ class SharedPreferencesProfessionStore(context: Context) : ProfessionStore {
         } else {
             parsed
         }
+        val themeId = MojoliThemePreset.fromId(prefs.getString(KEY_SELECTED_THEME, null)).id
         return ProfessionConfig(
             hasCompletedSetup = completed,
-            enabledServices = effectiveServices
+            enabledServices = effectiveServices,
+            selectedThemeId = themeId
         )
     }
 
@@ -49,10 +54,18 @@ class SharedPreferencesProfessionStore(context: Context) : ProfessionStore {
             .apply()
     }
 
+    override fun saveSelectedTheme(themeId: String) {
+        val validTheme = MojoliThemePreset.fromId(themeId)
+        prefs.edit()
+            .putString(KEY_SELECTED_THEME, validTheme.id)
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "mojoli_profession_prefs"
         private const val KEY_SETUP_COMPLETED = "profession_setup_completed"
         private const val KEY_ENABLED_SERVICES = "enabled_service_categories"
+        private const val KEY_SELECTED_THEME = "selected_theme_preset_id"
     }
 }
 
@@ -61,11 +74,13 @@ class SharedPreferencesProfessionStore(context: Context) : ProfessionStore {
  */
 class InMemoryProfessionStore(
     initialCompleted: Boolean = true,
-    initialServices: List<String> = listOf(ServiceCategory.NAIL, ServiceCategory.HAIR_COLOR)
+    initialServices: List<String> = listOf(ServiceCategory.NAIL, ServiceCategory.HAIR_COLOR),
+    initialThemeId: String = MojoliThemePreset.ROSE_CREAM.id
 ) : ProfessionStore {
     private var config = ProfessionConfig(
         hasCompletedSetup = initialCompleted,
-        enabledServices = ServiceCatalog.normalizeEnabled(initialServices)
+        enabledServices = ServiceCatalog.normalizeEnabled(initialServices),
+        selectedThemeId = MojoliThemePreset.fromId(initialThemeId).id
     )
 
     override fun loadConfig(): ProfessionConfig = config
@@ -73,9 +88,13 @@ class InMemoryProfessionStore(
     override fun saveSelectedServices(services: List<String>) {
         val normalized = ServiceCatalog.normalizeEnabled(services)
         require(normalized.isNotEmpty()) { "At least one service must be selected" }
-        config = ProfessionConfig(
+        config = config.copy(
             hasCompletedSetup = true,
             enabledServices = normalized
         )
+    }
+
+    override fun saveSelectedTheme(themeId: String) {
+        config = config.copy(selectedThemeId = MojoliThemePreset.fromId(themeId).id)
     }
 }

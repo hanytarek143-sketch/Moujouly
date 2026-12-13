@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NoteAlt
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PersonAddAlt1
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,7 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -64,6 +67,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.AppointmentStatus
 import com.example.data.local.ServiceCatalog
 import com.example.data.local.ServiceCategory
@@ -71,6 +75,7 @@ import com.example.data.repository.AppointmentWithClient
 import com.example.data.repository.PaymentWithClient
 import com.example.ui.ScheduleFilter
 import com.example.ui.components.DemoModeBanner
+import com.example.ui.components.MojoliEditorialIllustration
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
@@ -85,6 +90,7 @@ import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.DeepMulberry
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.LocalMojoliPalette
 import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.OnRosePetal
@@ -120,8 +126,10 @@ fun TodayScheduleScreen(
     onAddAppointment: () -> Unit,
     onAddClient: () -> Unit,
     onOpenMyServices: () -> Unit,
+    onOpenThemePicker: () -> Unit = {},
     onEnterDemoMode: () -> Unit,
     onExitDemoMode: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val todayKey = remember { PersianFormatters.todayDateKey() }
@@ -154,38 +162,41 @@ fun TodayScheduleScreen(
         }
     }
 
+    val palette = LocalMojoliPalette.current
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SilkPorcelain)
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            RosePetalContainer.copy(alpha = 0.55f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.15f, size.height * 0.06f),
-                        radius = size.width * 0.72f
+            .background(palette.background)
+            .drawWithCache {
+                val topLeftCenter = Offset(size.width * 0.15f, size.height * 0.06f)
+                val topLeftRadius = size.width * 0.72f
+                val topLeftBrush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.primaryContainer.copy(alpha = 0.55f),
+                        Color.Transparent
                     ),
-                    radius = size.width * 0.72f,
-                    center = Offset(size.width * 0.15f, size.height * 0.06f)
+                    center = topLeftCenter,
+                    radius = topLeftRadius
                 )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            ChampagneGoldContainer.copy(alpha = 0.65f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.90f, size.height * 0.18f),
-                        radius = size.width * 0.52f
+                val topRightCenter = Offset(size.width * 0.90f, size.height * 0.18f)
+                val topRightRadius = size.width * 0.52f
+                val topRightBrush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.tertiaryContainer.copy(alpha = 0.65f),
+                        Color.Transparent
                     ),
-                    radius = size.width * 0.52f,
-                    center = Offset(size.width * 0.90f, size.height * 0.18f)
+                    center = topRightCenter,
+                    radius = topRightRadius
                 )
+                onDrawBehind {
+                    drawCircle(brush = topLeftBrush, radius = topLeftRadius, center = topLeftCenter)
+                    drawCircle(brush = topRightBrush, radius = topRightRadius, center = topRightCenter)
+                }
             }
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
@@ -198,23 +209,25 @@ fun TodayScheduleScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (isDemoMode) {
-                item(key = "demo_banner") {
+                item(key = "demo_banner", contentType = "banner") {
                     DemoModeBanner(onExitDemoMode = onExitDemoMode)
                 }
             }
 
-            item(key = "header") {
+            item(key = "header", contentType = "header") {
                 StudioScheduleHeader(
                     selectedDayOffset = selectedDayOffset,
                     enabledServices = enabledServices,
                     isDemoMode = isDemoMode,
+                    reduceMotion = reduceMotion,
                     onSelectDayOffset = onSelectDayOffset,
                     onOpenMyServices = onOpenMyServices,
+                    onOpenThemePicker = onOpenThemePicker,
                     onEnterDemoMode = onEnterDemoMode
                 )
             }
 
-            item(key = "metrics") {
+            item(key = "metrics", contentType = "metrics") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -239,7 +252,7 @@ fun TodayScheduleScreen(
             }
 
             if (spotlightAppointment != null && selectedDayOffset == 0) {
-                item(key = "spotlight_${spotlightAppointment.appointment.id}") {
+                item(key = "spotlight_${spotlightAppointment.appointment.id}", contentType = "spotlight") {
                     val heroCardKey = "hero_${spotlightAppointment.appointment.id}"
                     HeroSpotlightAppointmentCard(
                         item = spotlightAppointment,
@@ -303,7 +316,8 @@ fun TodayScheduleScreen(
                 } else {
                     itemsIndexed(
                         items = filteredAppointments,
-                        key = { _, item -> item.appointment.id }
+                        key = { _, item -> item.appointment.id },
+                        contentType = { _, _ -> "appointment_card" }
                     ) { index, item ->
                         val apptCardKey = "appt_${item.appointment.id}"
                         AppointmentTimelineCard(
@@ -329,10 +343,21 @@ private fun StudioScheduleHeader(
     selectedDayOffset: Int,
     enabledServices: List<String>,
     isDemoMode: Boolean,
+    reduceMotion: Boolean,
     onSelectDayOffset: (Int) -> Unit,
     onOpenMyServices: () -> Unit,
+    onOpenThemePicker: () -> Unit,
     onEnterDemoMode: () -> Unit
 ) {
+    val headerSummary = remember(enabledServices) { ServiceCatalog.headerSummary(enabledServices) }
+    val dateHeaderLabel = remember(selectedDayOffset) {
+        PersianFormatters.jalaliDateLabel(
+            daysOffset = selectedDayOffset,
+            includeWeekday = true,
+            includeYear = false
+        )
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -365,7 +390,7 @@ private fun StudioScheduleHeader(
                         }
                     }
                     Text(
-                        text = ServiceCatalog.headerSummary(enabledServices),
+                        text = headerSummary,
                         style = MaterialTheme.typography.labelLarge,
                         color = VelvetMulberry,
                         fontWeight = FontWeight.Bold,
@@ -375,11 +400,7 @@ private fun StudioScheduleHeader(
                     )
                 }
                 Text(
-                    text = PersianFormatters.jalaliDateLabel(
-                        daysOffset = selectedDayOffset,
-                        includeWeekday = true,
-                        includeYear = false
-                    ),
+                    text = dateHeaderLabel,
                     style = MaterialTheme.typography.headlineMedium,
                     color = EspressoPlumInk
                 )
@@ -394,12 +415,14 @@ private fun StudioScheduleHeader(
                     DayTogglePill(
                         label = "امروز",
                         selected = selectedDayOffset == 0,
+                        reduceMotion = reduceMotion,
                         onClick = { onSelectDayOffset(0) },
                         modifier = Modifier.testTag("day_toggle_today")
                     )
                     DayTogglePill(
                         label = "فردا",
                         selected = selectedDayOffset == 1,
+                        reduceMotion = reduceMotion,
                         onClick = { onSelectDayOffset(1) },
                         modifier = Modifier.testTag("day_toggle_tomorrow")
                     )
@@ -441,6 +464,35 @@ private fun StudioScheduleHeader(
                 }
             }
 
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onOpenThemePicker)
+                    .testTag("header_theme_picker_button"),
+                shape = RoundedCornerShape(50),
+                color = IvoryCard,
+                border = BorderStroke(1.dp, RoseSandBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = null,
+                        tint = VelvetMulberry,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "تم ظاهر",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EspressoPlumInk,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             if (!isDemoMode) {
                 Surface(
                     modifier = Modifier
@@ -468,17 +520,19 @@ private fun StudioScheduleHeader(
 private fun DayTogglePill(
     label: String,
     selected: Boolean,
+    reduceMotion: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val animDuration = if (reduceMotion) 80 else 190
     val bg by animateColorAsState(
         targetValue = if (selected) VelvetDockBg else Color.Transparent,
-        animationSpec = tween(200),
+        animationSpec = tween(animDuration),
         label = "day_pill_bg"
     )
     val fg by animateColorAsState(
         targetValue = if (selected) Color.White else MauveTaupeText,
-        animationSpec = tween(200),
+        animationSpec = tween(animDuration),
         label = "day_pill_fg"
     )
 
@@ -567,17 +621,28 @@ private fun HeroSpotlightAppointmentCard(
     val isInProgress = appt.status == AppointmentStatus.IN_PROGRESS
     val hasUnappliedDeposit = appt.depositAmount > 0L && appt.depositAppliedVisitId == null
 
+    val palette = LocalMojoliPalette.current
+    val heroCardShape = remember { RoundedCornerShape(28.dp) }
+    val heroPhotoShape = remember { RoundedCornerShape(20.dp) }
+    val heroGradient = remember(palette) {
+        Brush.linearGradient(colors = listOf(palette.dockBg, palette.dockMid, palette.deepPrimary))
+    }
+
     with(sharedTransitionScope) {
         val cardSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "card_container_$cardKey"),
             animatedVisibilityScope = animatedVisibilityScope,
+            enter = fadeIn(tween(190)),
+            exit = fadeOut(tween(150)),
             boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            clipInOverlayDuringTransition = OverlayClip(heroCardShape)
         )
         val photoSharedMod = if (reduceMotion) Modifier else Modifier.sharedElement(
             state = rememberSharedContentState(key = "client_photo_$cardKey"),
             animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+            clipInOverlayDuringTransition = OverlayClip(heroPhotoShape)
         )
         val nameSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "client_name_$cardKey"),
@@ -589,21 +654,17 @@ private fun HeroSpotlightAppointmentCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(cardSharedMod)
-                .clip(RoundedCornerShape(28.dp))
+                .clip(heroCardShape)
                 .clickable(onClick = onOpenProfile)
                 .testTag("hero_spotlight_card"),
-            shape = RoundedCornerShape(28.dp),
+            shape = heroCardShape,
             color = VelvetDockBg,
             shadowElevation = 6.dp
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
-                        )
-                    )
+                    .background(heroGradient)
                     .padding(18.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -647,10 +708,11 @@ private fun HeroSpotlightAppointmentCard(
                         NailWorkPhoto(
                             photoRef = item.client.coverPhotoRef,
                             contentDescription = item.client.fullName,
+                            decodeSizePx = 240,
                             modifier = Modifier
                                 .size(72.dp)
                                 .then(photoSharedMod)
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(heroPhotoShape)
                                 .clickable(onClick = onOpenProfile)
                         )
                         Column(
@@ -812,17 +874,24 @@ private fun AppointmentTimelineCard(
         else -> ChampagneGold
     }
 
+    val cardShape = remember { RoundedCornerShape(24.dp) }
+    val avatarShape = remember { RoundedCornerShape(16.dp) }
+
     with(sharedTransitionScope) {
         val cardSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "card_container_$cardKey"),
             animatedVisibilityScope = animatedVisibilityScope,
+            enter = fadeIn(tween(190)),
+            exit = fadeOut(tween(150)),
             boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            clipInOverlayDuringTransition = OverlayClip(cardShape)
         )
         val photoSharedMod = if (reduceMotion) Modifier else Modifier.sharedElement(
             state = rememberSharedContentState(key = "client_photo_$cardKey"),
             animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+            clipInOverlayDuringTransition = OverlayClip(avatarShape)
         )
         val nameSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "client_name_$cardKey"),
@@ -897,10 +966,11 @@ private fun AppointmentTimelineCard(
                         NailWorkPhoto(
                             photoRef = item.client.coverPhotoRef,
                             contentDescription = item.client.fullName,
+                            decodeSizePx = 220,
                             modifier = Modifier
                                 .size(54.dp)
                                 .then(photoSharedMod)
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(avatarShape)
                         )
 
                         Column(
@@ -932,12 +1002,7 @@ private fun AppointmentTimelineCard(
                             )
                         }
 
-                    AnimatedContent(
-                        targetState = appt.status,
-                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
-                        label = "appt_status_pill"
-                    ) { status ->
-                        when (status) {
+                        when (appt.status) {
                             AppointmentStatus.COMPLETED -> StatusPill(
                                 text = "انجام شد",
                                 containerColor = SageContainer,
@@ -956,7 +1021,6 @@ private fun AppointmentTimelineCard(
                                 contentColor = AmberHoney
                             )
                         }
-                    }
                 }
 
                 // Service category + Deposit / History pills
@@ -1138,108 +1202,127 @@ private fun RealStudioWelcomeCard(
     onAddClient: () -> Unit,
     onEnterDemoMode: () -> Unit
 ) {
+    val palette = LocalMojoliPalette.current
+    val welcomeGradient = remember(palette) {
+        Brush.linearGradient(colors = listOf(palette.dockBg, palette.dockMid, palette.deepPrimary))
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("real_studio_welcome_card"),
         shape = RoundedCornerShape(28.dp),
-        color = VelvetDockBg,
-        shadowElevation = 6.dp
+        color = IvoryCard,
+        border = BorderStroke(1.dp, RoseSandBorder),
+        shadowElevation = 4.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
-                    )
-                )
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .background(ChampagneGoldContainer.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Spa,
-                        contentDescription = null,
-                        tint = ChampagneGoldContainer,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "دفتر واقعی موژولی آمادهٔ کار است",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "دادهٔ نمایشی هرگز وارد دفتر واقعی شما نمی‌شود",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ChampagneGoldContainer
-                    )
-                }
-            }
-
-            Text(
-                text = "اولین مشتری خود را ثبت کنید تا پروندهٔ مشترک، نوبت‌ها و حساب‌ها روی گوشی شما ذخیره شوند؛ یا اگر می‌خواهید ابتدا تجربهٔ کار را امتحان کنید، وارد حالت دموی جداگانه شوید.",
-                style = MaterialTheme.typography.bodySmall,
-                color = RosePetalContainer.copy(alpha = 0.90f)
+            MojoliEditorialIllustration(
+                drawableRes = R.drawable.img_mojoli_welcome_1797154191564,
+                contentDescription = "تصویرسازی دفتر کار موژولی",
+                aspectRatio = 16f / 9f,
+                cornerRadius = 20.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("real_studio_welcome_illustration")
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(welcomeGradient)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Button(
-                    onClick = onAddClient,
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .height(48.dp)
-                        .testTag("real_studio_add_first_client"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = RosePetalContainer,
-                        contentColor = OnRosePetal
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PersonAddAlt1,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "ثبت اولین مشتری",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(ChampagneGoldContainer.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Spa,
+                            contentDescription = null,
+                            tint = ChampagneGoldContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "دفتر واقعی موژولی آمادهٔ کار است",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "دادهٔ نمایشی هرگز وارد دفتر واقعی شما نمی‌شود",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ChampagneGoldContainer
+                        )
+                    }
                 }
 
-                OutlinedButton(
-                    onClick = onEnterDemoMode,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("enter_demo_mode_button"),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, ChampagneGoldContainer.copy(alpha = 0.50f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ChampagneGoldContainer)
+                Text(
+                    text = "اولین مشتری خود را ثبت کنید تا پروندهٔ مشترک، نوبت‌ها و حساب‌ها روی گوشی شما ذخیره شوند؛ یا اگر می‌خواهید ابتدا تجربهٔ کار را امتحان کنید، وارد حالت دموی جداگانه شوید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RosePetalContainer.copy(alpha = 0.92f)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "حالت دمو",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Button(
+                        onClick = onAddClient,
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .height(48.dp)
+                            .testTag("real_studio_add_first_client"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RosePetalContainer,
+                            contentColor = OnRosePetal
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonAddAlt1,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "ثبت اولین مشتری",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onEnterDemoMode,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("enter_demo_mode_button"),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, ChampagneGoldContainer.copy(alpha = 0.50f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = ChampagneGoldContainer)
+                    ) {
+                        Text(
+                            text = "حالت دمو",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -1257,24 +1340,19 @@ private fun EmptyScheduleCard(onAddAppointment: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
+            MojoliEditorialIllustration(
+                drawableRes = R.drawable.img_empty_today_1797154194368,
+                contentDescription = "تصویرسازی برنامهٔ خالی امروز",
+                aspectRatio = 4f / 3f,
+                cornerRadius = 20.dp,
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(RosePetalContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.EventAvailable,
-                    contentDescription = null,
-                    tint = VelvetMulberry,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
+                    .fillMaxWidth(0.72f)
+                    .testTag("today_empty_illustration")
+            )
             Text(
                 text = "نوبتی در این فیلتر ثبت نشده",
                 style = MaterialTheme.typography.titleMedium,

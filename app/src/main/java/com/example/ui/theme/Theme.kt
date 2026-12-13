@@ -6,36 +6,37 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-private val RozetLightColorScheme = lightColorScheme(
-    primary = VelvetMulberry,
+private fun mojoliLightColorScheme(palette: MojoliPalette) = lightColorScheme(
+    primary = palette.primary,
     onPrimary = Color.White,
-    primaryContainer = RosePetalContainer,
-    onPrimaryContainer = OnRosePetal,
-    secondary = TerracottaBlush,
+    primaryContainer = palette.primaryContainer,
+    onPrimaryContainer = palette.onPrimaryContainer,
+    secondary = palette.secondary,
     onSecondary = Color.White,
-    secondaryContainer = SoftBlushSurface,
-    onSecondaryContainer = EspressoPlumInk,
-    tertiary = ChampagneGold,
+    secondaryContainer = palette.softSurface,
+    onSecondaryContainer = palette.ink,
+    tertiary = palette.tertiary,
     onTertiary = Color.White,
-    tertiaryContainer = ChampagneGoldContainer,
-    onTertiaryContainer = OnChampagneGold,
-    background = SilkPorcelain,
-    onBackground = EspressoPlumInk,
-    surface = IvoryCard,
-    onSurface = EspressoPlumInk,
-    surfaceVariant = SoftBlushSurface,
-    onSurfaceVariant = MauveTaupeText,
-    outline = RoseSandBorder,
-    outlineVariant = RoseSandBorder,
+    tertiaryContainer = palette.tertiaryContainer,
+    onTertiaryContainer = palette.onTertiaryContainer,
+    background = palette.background,
+    onBackground = palette.ink,
+    surface = palette.card,
+    onSurface = palette.ink,
+    surfaceVariant = palette.softSurface,
+    onSurfaceVariant = palette.mutedText,
+    outline = palette.border,
+    outlineVariant = palette.border,
     error = CoralAlert,
     onError = Color.White,
     errorContainer = CoralAlertContainer,
-    onErrorContainer = OnTerracottaContainer
+    onErrorContainer = palette.onSecondaryContainer
 )
 
 private val RozetShapes = Shapes(
@@ -47,11 +48,18 @@ private val RozetShapes = Shapes(
 
 @Composable
 fun RozetTheme(
+    themePreset: MojoliThemePreset = MojoliThemePreset.ROSE_CREAM,
     content: @Composable () -> Unit
 ) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    val palette = themePreset.palette
+    val colorScheme = remember(themePreset) { mojoliLightColorScheme(palette) }
+
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Rtl,
+        LocalMojoliPalette provides palette
+    ) {
         MaterialTheme(
-            colorScheme = RozetLightColorScheme,
+            colorScheme = colorScheme,
             typography = Typography,
             shapes = RozetShapes,
             content = content

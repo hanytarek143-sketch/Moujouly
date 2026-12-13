@@ -1,9 +1,20 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -20,9 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,25 +40,30 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.data.local.ServiceCatalog
-import com.example.data.local.ServiceCategory
 import com.example.data.local.VisitEntity
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
@@ -56,71 +71,147 @@ import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.OnRosePetal
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.SoftBlushSurface
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.unit.Dp
+import com.example.ui.theme.LocalMojoliPalette
+import com.example.ui.theme.RoseSandBorder
+import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 import com.example.util.PrivatePhotoStorage
 import com.example.util.StudioPhotoCatalog
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
+@Composable
+private fun rememberPhotoPlaceholderBrush(): Brush {
+    val palette = LocalMojoliPalette.current
+    return remember(palette) {
+        Brush.linearGradient(colors = listOf(palette.primaryContainer, palette.softSurface))
+    }
+}
+
+/**
+ * High-performance asynchronous photo renderer:
+ * - Zero disk I/O during composition (never calls File.exists()/length() on the UI thread).
+ * - Decodes both bundled drawables and private user photos asynchronously via Coil
+ *   with bounded pixel targets (decodeSizePx) and cached ImageRequest instances.
+ * - Falls back cleanly to a warm blush placeholder if a photo is missing or fails to decode.
+ */
 @Composable
 fun NailWorkPhoto(
     photoRef: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    decodeSizePx: Int = 360,
+    allowCrossfade: Boolean = false
 ) {
-    val bundledRes = StudioPhotoCatalog.resolveDrawableOrNull(photoRef)
-    val privateFile = PrivatePhotoStorage.resolvePrivateFileOrNull(photoRef)
+    val bundledRes = remember(photoRef) { StudioPhotoCatalog.resolveDrawableOrNull(photoRef) }
+    val privateFile = remember(photoRef, bundledRes) {
+        if (bundledRes != null) null else PrivatePhotoStorage.parsePrivateFileOrNull(photoRef)
+    }
+    val dataModel: Any? = bundledRes ?: privateFile ?: photoRef?.takeIf { it.isNotBlank() }
 
-    when {
-        bundledRes != null -> {
-            Image(
-                painter = painterResource(id = bundledRes),
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = modifier
-            )
-        }
-        privateFile != null -> {
-            val context = LocalContext.current
+    if (dataModel == null) {
+        PhotoPlaceholderBox(modifier = modifier)
+        return
+    }
+
+    val context = LocalContext.current
+    var failedToLoad by remember(dataModel) { mutableStateOf(false) }
+
+    if (failedToLoad) {
+        PhotoPlaceholderBox(modifier = modifier)
+        return
+    }
+
+    val imageRequest = remember(context, dataModel, decodeSizePx, allowCrossfade) {
+        ImageRequest.Builder(context)
+            .data(dataModel)
+            .size(decodeSizePx, decodeSizePx)
+            .precision(Precision.INEXACT)
+            .crossfade(if (allowCrossfade) 150 else 0)
+            .build()
+    }
+
+    val placeholderBrush = rememberPhotoPlaceholderBrush()
+
+    Box(
+        modifier = modifier.background(placeholderBrush),
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = imageRequest,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            onError = { failedToLoad = true },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+private fun PhotoPlaceholderBox(modifier: Modifier = Modifier) {
+    val placeholderBrush = rememberPhotoPlaceholderBrush()
+    Box(
+        modifier = modifier.background(placeholderBrush),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.PhotoCamera,
+            contentDescription = null,
+            tint = VelvetMulberry.copy(alpha = 0.55f),
+            modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+/**
+ * Hand-drawn editorial line-art illustration container exclusively for Onboarding & Empty States.
+ * Decodes asynchronously via Coil with bounded pixel size so scrolling stays silky,
+ * and frames the illustration softly so it harmonizes across all four Mojoli themes.
+ */
+@Composable
+fun MojoliEditorialIllustration(
+    @DrawableRes drawableRes: Int,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    aspectRatio: Float = 4f / 3f,
+    cornerRadius: Dp = 22.dp,
+    decodeSizePx: Int = 720
+) {
+    val context = LocalContext.current
+    val palette = LocalMojoliPalette.current
+    val imageRequest = remember(context, drawableRes, decodeSizePx) {
+        ImageRequest.Builder(context)
+            .data(drawableRes)
+            .size(decodeSizePx, decodeSizePx)
+            .precision(Precision.INEXACT)
+            .crossfade(0)
+            .build()
+    }
+
+    Surface(
+        modifier = modifier.aspectRatio(aspectRatio),
+        shape = RoundedCornerShape(cornerRadius),
+        color = Color(0xFFFFFBF8),
+        border = BorderStroke(1.dp, palette.border.copy(alpha = 0.85f))
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(privateFile)
-                    .crossfade(true)
-                    .build(),
+                model = imageRequest,
                 contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = modifier
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
-        }
-        !photoRef.isNullOrBlank() -> {
-            val context = LocalContext.current
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(photoRef)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = contentDescription,
-                contentScale = contentScale,
-                modifier = modifier
-            )
-        }
-        else -> {
+            // Subtle warm theme veil along the perimeter to marry artwork into every theme smoothly
             Box(
-                modifier = modifier.background(
-                    Brush.linearGradient(
-                        colors = listOf(RosePetalContainer, SoftBlushSurface)
-                    )
-                ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PhotoCamera,
-                    contentDescription = null,
-                    tint = VelvetMulberry.copy(alpha = 0.55f),
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.primaryContainer.copy(alpha = 0.08f))
+            )
         }
     }
 }
@@ -240,26 +331,97 @@ fun StudioFilterChip(
     }
 }
 
+/**
+ * Cohesive bidirectional Lookbook / Reference Photo Lightbox overlay:
+ * - Renders inside the Compose tree (no abrupt Dialog window flash).
+ * - Opens and closes with matching backdrop scrim fade + velvety photo scale spring.
+ * - Supports vertical drag-to-dismiss and Android back button / gesture.
+ * - Respects system Reduced Motion smoothly.
+ */
 @Composable
-fun FullScreenPhotoLightbox(
-    visit: VisitEntity,
-    clientName: String,
+fun FullScreenPhotoLightboxOverlay(
+    lightboxPhoto: Pair<VisitEntity, String>?,
+    reduceMotion: Boolean,
     onDismiss: () -> Unit
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    var cachedPhoto by remember { mutableStateOf(lightboxPhoto) }
+    if (lightboxPhoto != null) {
+        cachedPhoto = lightboxPhoto
+    }
+    val visible = lightboxPhoto != null
+
+    if (visible) {
+        BackHandler(onBack = onDismiss)
+    }
+
+    val dragOffsetY = remember { Animatable(0f) }
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            dragOffsetY.snapTo(0f)
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(if (reduceMotion) 100 else 210)),
+        exit = fadeOut(tween(if (reduceMotion) 90 else 180))
     ) {
+        val (visit, clientName) = cachedPhoto ?: return@AnimatedVisibility
+        val dragFraction = (abs(dragOffsetY.value) / 520f).coerceIn(0f, 1f)
+        val backdropAlpha = (0.95f * (1f - dragFraction * 0.55f)).coerceIn(0.35f, 0.95f)
+        val photoScale = if (reduceMotion) 1f else (1f - dragFraction * 0.12f)
+        val techLine = remember(visit) {
+            extractTechnicalChipsForVisit(visit)
+                .joinToString(" • ")
+                .ifBlank { visit.nailFormulaNote }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(VelvetDockBg.copy(alpha = 0.95f))
-                .clickable(onClick = onDismiss)
+                .background(VelvetDockBg.copy(alpha = backdropAlpha))
+                .pointerInput(reduceMotion) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (abs(dragOffsetY.value) > 165f) {
+                                onDismiss()
+                            } else {
+                                coroutineScope.launch {
+                                    dragOffsetY.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = if (reduceMotion) tween(100) else spring(
+                                            dampingRatio = 0.78f,
+                                            stiffness = 420f
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            coroutineScope.launch {
+                                dragOffsetY.animateTo(0f, tween(140))
+                            }
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            coroutineScope.launch {
+                                dragOffsetY.snapTo((dragOffsetY.value + dragAmount).coerceIn(-420f, 420f))
+                            }
+                        }
+                    )
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(20.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -303,19 +465,48 @@ fun FullScreenPhotoLightbox(
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color.Black,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(4f / 3f)
-                        .clickable(enabled = false) {}
+                        .animateEnterExit(
+                            enter = if (reduceMotion) fadeIn(tween(100)) else scaleIn(
+                                initialScale = 0.90f,
+                                animationSpec = spring(
+                                    dampingRatio = 0.82f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ),
+                            exit = if (reduceMotion) fadeOut(tween(90)) else scaleOut(
+                                targetScale = 0.90f,
+                                animationSpec = tween(170)
+                            )
+                        )
+                        .graphicsLayer {
+                            translationY = dragOffsetY.value
+                            scaleX = photoScale
+                            scaleY = photoScale
+                        }
                 ) {
-                    NailWorkPhoto(
-                        photoRef = visit.photoRef,
-                        contentDescription = visit.serviceTitle,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = Color.Black,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(4f / 3f)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            )
+                    ) {
+                        NailWorkPhoto(
+                            photoRef = visit.photoRef,
+                            contentDescription = visit.serviceTitle,
+                            decodeSizePx = 1440,
+                            allowCrossfade = !reduceMotion,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 Surface(
@@ -346,9 +537,6 @@ fun FullScreenPhotoLightbox(
                                 color = RosePetalContainer
                             )
                         }
-                        val techLine = extractTechnicalChipsForVisit(visit)
-                            .joinToString(" • ")
-                            .ifBlank { visit.nailFormulaNote }
                         if (techLine.isNotBlank()) {
                             Text(
                                 text = techLine,
@@ -422,4 +610,3 @@ fun DemoModeBanner(
         }
     }
 }
-

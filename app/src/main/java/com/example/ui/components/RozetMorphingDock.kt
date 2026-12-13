@@ -66,6 +66,7 @@ import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.DeepMulberry
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.LocalMojoliPalette
 import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.OnRosePetal
 import com.example.ui.theme.PearlOnDock
@@ -188,6 +189,17 @@ fun RozetMorphingBottomBarOverlay(
                     label = "dock_alpha"
                 )
 
+                val palette = LocalMojoliPalette.current
+                val dockBorderBrush = remember(palette) {
+                    Brush.linearGradient(
+                        colors = listOf(
+                            palette.tertiaryContainer.copy(alpha = 0.28f),
+                            Color.White.copy(alpha = 0.08f),
+                            palette.primaryContainer.copy(alpha = 0.18f)
+                        )
+                    )
+                }
+
                 // Sculpted Velvet Espresso-Plum Capsule Dock with subtle champagne silk rim
                 Surface(
                     modifier = Modifier
@@ -206,13 +218,7 @@ fun RozetMorphingBottomBarOverlay(
                     color = VelvetDockBg,
                     border = BorderStroke(
                         width = 1.dp,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                ChampagneGoldContainer.copy(alpha = 0.28f),
-                                Color.White.copy(alpha = 0.08f),
-                                RosePetalContainer.copy(alpha = 0.18f)
-                            )
-                        )
+                        brush = dockBorderBrush
                     )
                 ) {
                     Row(
@@ -292,18 +298,19 @@ fun RozetMorphingBottomBarOverlay(
                         color = ChampagneGoldContainer.copy(alpha = if (isMenuOpen) 0.25f else 0.40f)
                     )
                 ) {
+                    val orbBgBrush = remember(palette, isMenuOpen) {
+                        Brush.linearGradient(
+                            colors = if (isMenuOpen) {
+                                listOf(palette.dockLight, palette.dockBg)
+                            } else {
+                                listOf(palette.primary, palette.deepPrimary)
+                            }
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    colors = if (isMenuOpen) {
-                                        listOf(VelvetDockLight, VelvetDockBg)
-                                    } else {
-                                        listOf(VelvetMulberry, DeepMulberry)
-                                    }
-                                )
-                            ),
+                            .background(orbBgBrush),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -411,7 +418,7 @@ private fun AnchoredActionMenu(
             reduceMotion = reduceMotion,
             staggerOrder = 2,
             title = "مشتری جدید",
-            subtitle = "ساخت پرونده مشترک ناخن و رنگ مو",
+            subtitle = "ساخت پروندهٔ مشترک مشتری",
             icon = Icons.Rounded.PersonAddAlt1,
             iconBg = ChampagneGoldContainer,
             iconTint = OnChampagneGold,
@@ -467,10 +474,11 @@ private fun FloatingMenuOptionPill(
         animationSpec = when {
             reduceMotion -> tween(durationMillis = 100)
             visible -> spring(
-                dampingRatio = 0.76f,
-                stiffness = (510f - staggerOrder * 80f).coerceAtLeast(310f)
+                dampingRatio = 0.78f,
+                stiffness = (520f - staggerOrder * 80f).coerceAtLeast(320f)
             )
-            else -> tween(durationMillis = 135)
+            // Reverse-staggered fold right back into the orb
+            else -> tween(durationMillis = (110 + (2 - staggerOrder) * 28).coerceAtLeast(100))
         },
         label = "floating_item_$staggerOrder"
     )

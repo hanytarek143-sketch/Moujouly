@@ -11,14 +11,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberHoney
-import com.example.ui.theme.ChampagneGoldContainer
-import com.example.ui.theme.OnChampagneGold
-import com.example.ui.theme.OnRosePetal
-import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageGreen
-import com.example.ui.theme.SoftBlushSurface
-import com.example.ui.theme.VelvetMulberry
 
 data class StudioServiceSpec(
     val id: String,
@@ -50,8 +44,8 @@ object ServiceCatalog {
                 "مانیکور روسی و لمینت طبیعی"
             ),
             icon = Icons.Rounded.AutoAwesome,
-            containerColor = RosePetalContainer,
-            contentColor = OnRosePetal,
+            containerColor = Color(0xFFFCE2EB),
+            contentColor = Color(0xFF7D2043),
             clientStylePlaceholder = "مثلاً: فرنچ نود یا کروم مرواریدی",
             clientNoteLabel = "یادداشت تخصصی ناخن (اختیاری)"
         ),
@@ -68,8 +62,8 @@ object ServiceCatalog {
                 "لیفت و لمینت مژه + بوتاکس"
             ),
             icon = Icons.Rounded.Visibility,
-            containerColor = Color(0xFFF3E7F7),
-            contentColor = Color(0xFF6B2D7E),
+            containerColor = Color(0xFFF2E6FA),
+            contentColor = Color(0xFF662B80),
             clientStylePlaceholder = "مثلاً: اسپایکی ظریف گربه‌ای یا لیفت نچرال",
             clientNoteLabel = "یادداشت تخصصی مژه و حساسیت چشم (اختیاری)"
         ),
@@ -86,8 +80,8 @@ object ServiceCatalog {
                 "ترمیم ریشه و احیای سرد"
             ),
             icon = Icons.Rounded.Brush,
-            containerColor = ChampagneGoldContainer,
-            contentColor = OnChampagneGold,
+            containerColor = Color(0xFFFAF0E1),
+            contentColor = Color(0xFF6A4519),
             clientStylePlaceholder = "مثلاً: رنگساژ گرم کاراملی یا دودی نود",
             clientNoteLabel = "یادداشت تخصصی رنگ مو (اختیاری)"
         ),
@@ -122,8 +116,8 @@ object ServiceCatalog {
                 "شینیون و میکاپ همراهی"
             ),
             icon = Icons.Rounded.FaceRetouchingNatural,
-            containerColor = SoftBlushSurface,
-            contentColor = VelvetMulberry,
+            containerColor = Color(0xFFFDE8E1),
+            contentColor = Color(0xFF9C3E30),
             clientStylePlaceholder = "مثلاً: لایت برنزی یا چشم خطی مات",
             clientNoteLabel = "یادداشت تخصصی پوست و سبک میکاپ (اختیاری)"
         ),

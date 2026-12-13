@@ -25,6 +25,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -687,26 +688,30 @@ private fun RefillScheduleSelector(
                 }
             }
 
+            val computedIntervals = remember(intervalsDays) {
+                intervalsDays.map { (days, label) ->
+                    Triple(
+                        days,
+                        "$label (${PersianFormatters.jalaliDateLabel(daysOffset = days, includeYear = false)})",
+                        PersianFormatters.offsetDateKey(days) to PersianFormatters.jalaliDateWithYear(days)
+                    )
+                }
+            }
+
             LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                item {
+                item(key = "refill_none") {
                     StudioFilterChip(
                         label = "بدون موعد",
                         selected = selectedDateKey.isBlank(),
                         onClick = { onRefillChange("", "") }
                     )
                 }
-                items(intervalsDays) { (days, label) ->
-                    val targetKey = PersianFormatters.offsetDateKey(days)
-                    val targetJalali = PersianFormatters.jalaliDateLabel(daysOffset = days, includeYear = false)
+                items(computedIntervals, key = { it.first }) { (days, chipLabel, targetPair) ->
+                    val (targetKey, targetJalaliFull) = targetPair
                     StudioFilterChip(
-                        label = "$label ($targetJalali)",
+                        label = chipLabel,
                         selected = selectedDateKey == targetKey,
-                        onClick = {
-                            onRefillChange(
-                                PersianFormatters.jalaliDateWithYear(days),
-                                targetKey
-                            )
-                        },
+                        onClick = { onRefillChange(targetJalaliFull, targetKey) },
                         modifier = Modifier.testTag("refill_interval_$days")
                     )
                 }

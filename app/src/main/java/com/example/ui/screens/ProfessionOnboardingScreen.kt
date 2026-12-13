@@ -53,13 +53,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.ServiceCatalog
 import com.example.data.local.StudioServiceSpec
+import com.example.ui.components.MojoliEditorialIllustration
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.DeepMulberry
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.LocalMojoliPalette
 import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.RosePetalContainer
@@ -68,6 +71,7 @@ import com.example.ui.theme.SageContainer
 import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.VelvetDockBg
+import com.example.ui.theme.VelvetDockMid
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
 
@@ -114,60 +118,80 @@ fun ProfessionOnboardingScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "onboarding_hero") {
+                val palette = LocalMojoliPalette.current
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(30.dp),
-                    color = VelvetDockBg,
-                    shadowElevation = 6.dp
+                    color = IvoryCard,
+                    border = BorderStroke(1.dp, RoseSandBorder),
+                    shadowElevation = 3.dp
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(VelvetDockBg, Color(0xFF471B30), DeepMulberry)
-                                )
-                            )
-                            .padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        MojoliEditorialIllustration(
+                            drawableRes = R.drawable.img_mojoli_welcome_1797154191564,
+                            contentDescription = "تصویرسازی خوش‌آمدگویی موژولی",
+                            aspectRatio = 16f / 9f,
+                            cornerRadius = 22.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_welcome_illustration")
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(palette.dockBg, palette.dockMid, palette.deepPrimary)
+                                    )
+                                )
+                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(ChampagneGoldContainer.copy(alpha = 0.22f)),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Spa,
-                                    contentDescription = null,
-                                    tint = ChampagneGoldContainer,
-                                    modifier = Modifier.size(20.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(ChampagneGoldContainer.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Spa,
+                                        contentDescription = null,
+                                        tint = ChampagneGoldContainer,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "خوش آمدی به موژولی",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ChampagneGoldContainer,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
-                                text = "خوش آمدی به موژولی",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = ChampagneGoldContainer,
-                                fontWeight = FontWeight.Bold
+                                text = "چه خدماتی انجام می‌دی؟",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.testTag("onboarding_question_title")
+                            )
+                            Text(
+                                text = "یک یا چند تخصص را انتخاب کن تا فرم نوبت، جلسه و پیشنهادها دقیقاً مخصوص کار خودت چیده شود. هر وقت خواستی از «خدمات من» تغییرش بده.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = RosePetalContainer.copy(alpha = 0.92f)
                             )
                         }
-                        Text(
-                            text = "چه خدماتی انجام می‌دی؟",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.testTag("onboarding_question_title")
-                        )
-                        Text(
-                            text = "یک یا چند تخصص را انتخاب کن تا فرم نوبت، جلسه و پیشنهادها دقیقاً مخصوص کار خودت چیده شود. هر وقت خواستی از «خدمات من» تغییرش بده.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RosePetalContainer.copy(alpha = 0.90f)
-                        )
                     }
                 }
             }

@@ -20,6 +20,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -118,6 +119,7 @@ import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.DeepMulberry
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.LocalMojoliPalette
 import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.OnChampagneGold
 import com.example.ui.theme.OnRosePetal
@@ -128,6 +130,7 @@ import com.example.ui.theme.SageGreen
 import com.example.ui.theme.SilkPorcelain
 import com.example.ui.theme.SoftBlushSurface
 import com.example.ui.theme.StudioMotionSpecs
+import com.example.ui.theme.VelvetCanopyCard
 import com.example.ui.theme.VelvetDockBg
 import com.example.ui.theme.VelvetMulberry
 import com.example.util.PersianFormatters
@@ -172,17 +175,7 @@ fun FreshVisitStudioCanvas(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val todayKey = remember { PersianFormatters.todayDateKey() }
-
-    // Motion #2 Beat 2: Fresh Silk Porcelain Sheet unfurls right beneath the morphed Reference Ribbon
-    var freshSheetRevealed by remember(workspace.submissionKey, reduceMotion) {
-        mutableStateOf(reduceMotion)
-    }
-    LaunchedEffect(workspace.submissionKey, reduceMotion) {
-        if (!reduceMotion) {
-            delay(85L)
-            freshSheetRevealed = true
-        }
-    }
+    val todayJalaliFull = remember { PersianFormatters.jalaliTodayFull() }
 
     var selectedClientId by rememberSaveable(workspace.submissionKey) {
         mutableStateOf(workspace.initialClientId ?: clients.firstOrNull()?.id)
@@ -319,8 +312,8 @@ fun FreshVisitStudioCanvas(
     var paymentMethod by rememberSaveable(workspace.submissionKey) { mutableStateOf(PaymentMethod.CARD_POS) }
     var paymentNote by rememberSaveable(workspace.submissionKey) { mutableStateOf("") }
 
-    val parsedTotal = PersianFormatters.parseTomanInput(totalPriceInput)
-    val parsedPaidToday = PersianFormatters.parseTomanInput(paidTodayInput)
+    val parsedTotal = remember(totalPriceInput) { PersianFormatters.parseTomanInput(totalPriceInput) }
+    val parsedPaidToday = remember(paidTodayInput) { PersianFormatters.parseTomanInput(paidTodayInput) }
     val remainingAfterDeposit = (parsedTotal - unappliedDeposit).coerceAtLeast(0L)
     val finalRemaining = (parsedTotal - unappliedDeposit - parsedPaidToday).coerceAtLeast(0L)
 
@@ -464,7 +457,7 @@ fun FreshVisitStudioCanvas(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = PersianFormatters.jalaliTodayFull(),
+                        text = todayJalaliFull,
                         style = MaterialTheme.typography.labelSmall,
                         color = ChampagneGoldContainer
                     )
@@ -545,14 +538,16 @@ fun FreshVisitStudioCanvas(
                     } else {
                         null
                     }
+                    val shareInnerPhotoAndTitle = activeSharedRefKey != null &&
+                        serviceCategory == workspace.initialServiceCategory
 
                     AnimatedContent(
                         targetState = referenceVisit,
                         transitionSpec = {
                             if (reduceMotion) {
-                                fadeIn(tween(110)) togetherWith fadeOut(tween(90))
+                                fadeIn(tween(95)) togetherWith fadeOut(tween(80))
                             } else {
-                                (fadeIn(tween(220)) + slideInVertically { -it / 8 }) togetherWith fadeOut(tween(140))
+                                (fadeIn(tween(210)) + slideInVertically { -it / 10 }) togetherWith fadeOut(tween(130))
                             }
                         },
                         label = "reference_visit_switcher"
@@ -565,6 +560,7 @@ fun FreshVisitStudioCanvas(
                                 carriedKeys = carriedKeys,
                                 expanded = referenceExpanded,
                                 sharedRefKey = activeSharedRefKey,
+                                shareInnerElements = shareInnerPhotoAndTitle,
                                 reduceMotion = reduceMotion,
                                 sharedTransitionScope = sharedTransitionScope,
                                 animatedVisibilityScope = animatedVisibilityScope,
@@ -625,32 +621,41 @@ fun FreshVisitStudioCanvas(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // BEAT 2: Fresh Silk Porcelain Sheet unfurling smoothly beneath the Reference Ribbon
-                AnimatedVisibility(
-                    visible = freshSheetRevealed,
-                    enter = if (reduceMotion) {
-                        fadeIn(tween(110))
-                    } else {
-                        expandVertically(
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
-                            expandFrom = Alignment.Top
-                        ) + slideInVertically(
-                            animationSpec = spring(dampingRatio = 0.84f, stiffness = 340f),
-                            initialOffsetY = { it / 8 }
-                        ) + fadeIn(tween(200))
-                    }
+                // BIDIRECTIONAL BEAT 2: Fresh Silk Porcelain Sheet unfurls smoothly on open
+                // AND tucks right back down on return while the Reference Ribbon morphs home!
+                val sheetMotionModifier = with(animatedVisibilityScope) {
+                    Modifier.animateEnterExit(
+                        enter = if (reduceMotion) {
+                            fadeIn(tween(100))
+                        } else {
+                            slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 350f),
+                                initialOffsetY = { it / 6 }
+                            ) + fadeIn(tween(210, delayMillis = 45))
+                        },
+                        exit = if (reduceMotion) {
+                            fadeOut(tween(85))
+                        } else {
+                            slideOutVertically(
+                                animationSpec = tween(175),
+                                targetOffsetY = { it / 6 }
+                            ) + fadeOut(tween(135))
+                        }
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(sheetMotionModifier),
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    color = SilkPorcelain
                 ) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
-                        color = SilkPorcelain
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
                             // Client + Appointment Status Strip
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -688,9 +693,11 @@ fun FreshVisitStudioCanvas(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = EspressoPlumInk
                                 )
-                                val suggestions = ServiceCatalog.presetsFor(serviceCategory)
+                                val suggestions = remember(serviceCategory) {
+                                    ServiceCatalog.presetsFor(serviceCategory)
+                                }
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(suggestions) { suggestion ->
+                                    items(suggestions, key = { it }) { suggestion ->
                                         StudioFilterChip(
                                             label = suggestion,
                                             selected = serviceTitle == suggestion,
@@ -715,7 +722,8 @@ fun FreshVisitStudioCanvas(
                             AnimatedContent(
                                 targetState = serviceCategory,
                                 transitionSpec = {
-                                    fadeIn(tween(220)) togetherWith fadeOut(tween(150))
+                                    if (reduceMotion) fadeIn(tween(90)) togetherWith fadeOut(tween(75))
+                                    else fadeIn(tween(200)) togetherWith fadeOut(tween(140))
                                 },
                                 label = "specialized_form_section"
                             ) { category ->
@@ -1041,26 +1049,38 @@ fun FreshVisitStudioCanvas(
                     }
                 }
             }
-        }
 
-        // One-Handed Sticky Bottom Submit Bar with Double-Tap Idempotency Guard
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            SilkPorcelain.copy(alpha = 0.94f),
-                            SilkPorcelain
-                        )
-                    )
+        // One-Handed Sticky Bottom Submit Bar with Double-Tap Idempotency Guard & Bidirectional Motion
+        val palette = LocalMojoliPalette.current
+        val submitBarScrim = remember(palette) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    palette.background.copy(alpha = 0.94f),
+                    palette.background
                 )
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-        ) {
+            )
+        }
+        with(animatedVisibilityScope) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .animateEnterExit(
+                        enter = if (reduceMotion) fadeIn(tween(100)) else slideInVertically(
+                            animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                            initialOffsetY = { it / 2 }
+                        ) + fadeIn(tween(200, delayMillis = 40)),
+                        exit = if (reduceMotion) fadeOut(tween(80)) else slideOutVertically(
+                            animationSpec = tween(160),
+                            targetOffsetY = { it / 2 }
+                        ) + fadeOut(tween(120))
+                    )
+                    .background(submitBarScrim)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
             Button(
                 onClick = {
                     val clientId = selectedClientId ?: return@Button
@@ -1141,6 +1161,7 @@ fun FreshVisitStudioCanvas(
                     )
                 }
             }
+            }
         }
     }
 }
@@ -1154,6 +1175,7 @@ private fun PriorReferenceCanopyCard(
     carriedKeys: Set<String>,
     expanded: Boolean,
     sharedRefKey: String?,
+    shareInnerElements: Boolean = true,
     reduceMotion: Boolean,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -1200,14 +1222,16 @@ private fun PriorReferenceCanopyCard(
             sharedContentState = rememberSharedContentState(key = "ref_card_$sharedRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
             boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(26.dp))
         )
-        val photoSharedMod = if (sharedRefKey == null || reduceMotion) Modifier else Modifier.sharedElement(
+        val photoSharedMod = if (sharedRefKey == null || !shareInnerElements || reduceMotion) Modifier else Modifier.sharedElement(
             state = rememberSharedContentState(key = "ref_photo_$sharedRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
+            boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
+            clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(18.dp))
         )
-        val titleSharedMod = if (sharedRefKey == null || reduceMotion) Modifier else Modifier.sharedBounds(
+        val titleSharedMod = if (sharedRefKey == null || !shareInnerElements || reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "ref_title_$sharedRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
             boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
@@ -1217,12 +1241,9 @@ private fun PriorReferenceCanopyCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(ribbonSharedMod)
-                .animateContentSize(
-                    if (reduceMotion) tween(110) else spring(dampingRatio = 0.80f, stiffness = 380f)
-                )
                 .testTag("prior_reference_card"),
             shape = RoundedCornerShape(26.dp),
-            color = Color(0xFF3A1D2B),
+            color = VelvetCanopyCard,
             border = BorderStroke(1.dp, ChampagneGoldContainer.copy(alpha = 0.34f))
         ) {
         Column(
@@ -1262,8 +1283,12 @@ private fun PriorReferenceCanopyCard(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
+                enter = if (reduceMotion) fadeIn(tween(90)) else expandVertically(
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                ) + fadeIn(tween(180)),
+                exit = if (reduceMotion) fadeOut(tween(80)) else shrinkVertically(
+                    animationSpec = tween(160)
+                ) + fadeOut(tween(120))
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -1283,7 +1308,8 @@ private fun PriorReferenceCanopyCard(
                                 NailWorkPhoto(
                                     photoRef = referenceVisit.photoRef,
                                     contentDescription = "عکس مرجع جلسه قبلی $clientName",
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier.fillMaxSize(),
+                                    decodeSizePx = 220
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(topEnd = 8.dp),
@@ -1414,7 +1440,8 @@ private fun NoPriorReferenceCanopyCard(
             sharedContentState = rememberSharedContentState(key = "ref_card_$sharedRefKey"),
             animatedVisibilityScope = animatedVisibilityScope,
             boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion),
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(24.dp))
         )
         Surface(
             modifier = Modifier

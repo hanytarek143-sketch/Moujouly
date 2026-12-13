@@ -20,9 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,10 +58,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.VisitEntity
 import com.example.data.repository.ClientSummary
 import com.example.ui.ClientFilter
 import com.example.ui.components.DemoModeBanner
+import com.example.ui.components.MojoliEditorialIllustration
 import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.ServiceCategoryPill
 import com.example.ui.components.StatusPill
@@ -66,6 +73,7 @@ import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.EspressoPlumInk
 import com.example.ui.theme.IvoryCard
+import com.example.ui.theme.LocalMojoliPalette
 import com.example.ui.theme.MauveTaupeText
 import com.example.ui.theme.RosePetalContainer
 import com.example.ui.theme.RoseSandBorder
@@ -94,6 +102,7 @@ fun ClientsDirectoryScreen(
     onAddClient: () -> Unit,
     onEnterDemoMode: () -> Unit,
     onExitDemoMode: () -> Unit,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val clientNamesById = remember(clients) {
@@ -122,6 +131,7 @@ fun ClientsDirectoryScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(SilkPorcelain)
@@ -135,12 +145,12 @@ fun ClientsDirectoryScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (isDemoMode) {
-            item(key = "demo_banner") {
+            item(key = "demo_banner", contentType = "banner") {
                 DemoModeBanner(onExitDemoMode = onExitDemoMode)
             }
         }
 
-        item(key = "clients_header") {
+        item(key = "clients_header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -266,23 +276,19 @@ fun ClientsDirectoryScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
+                            .padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(
+                        MojoliEditorialIllustration(
+                            drawableRes = R.drawable.img_empty_clients_1797154193218,
+                            contentDescription = "تصویرسازی فهرست خالی مشتریان",
+                            aspectRatio = 4f / 3f,
+                            cornerRadius = 20.dp,
                             modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .background(RosePetalContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PersonSearch,
-                                contentDescription = null,
-                                tint = VelvetMulberry
-                            )
-                        }
+                                .fillMaxWidth(0.72f)
+                                .testTag("clients_empty_illustration")
+                        )
                         Text(
                             text = if (clients.isEmpty()) "هنوز پرونده‌ای در دفتر واقعی ندارید" else "مشتری با این مشخصات پیدا نشد",
                             style = MaterialTheme.typography.titleMedium,
@@ -320,7 +326,11 @@ fun ClientsDirectoryScreen(
                 }
             }
         } else {
-            items(filteredClients, key = { it.client.id }) { summary ->
+            items(
+                items = filteredClients,
+                key = { it.client.id },
+                contentType = { "client_card" }
+            ) { summary ->
                 val cardKey = "client_${summary.client.id}"
                 ClientDirectoryCard(
                     summary = summary,
@@ -341,6 +351,16 @@ private fun LookbookPreviewTile(
     clientName: String,
     onClick: () -> Unit
 ) {
+    val palette = LocalMojoliPalette.current
+    val lookbookScrim = remember(palette) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Transparent,
+                Color.Transparent,
+                palette.dockBg.copy(alpha = 0.82f)
+            )
+        )
+    }
     Surface(
         modifier = Modifier
             .width(152.dp)
@@ -355,20 +375,13 @@ private fun LookbookPreviewTile(
             NailWorkPhoto(
                 photoRef = visit.photoRef,
                 contentDescription = "$clientName - ${visit.serviceTitle}",
+                decodeSizePx = 420,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.Transparent,
-                                VelvetDockBg.copy(alpha = 0.82f)
-                            )
-                        )
-                    )
+                    .background(lookbookScrim)
             )
             Column(
                 modifier = Modifier
@@ -406,17 +419,24 @@ private fun ClientDirectoryCard(
     onClick: () -> Unit
 ) {
     val client = summary.client
+    val cardShape = remember { RoundedCornerShape(24.dp) }
+    val avatarShape = remember { RoundedCornerShape(20.dp) }
+
     with(sharedTransitionScope) {
         val cardSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "card_container_$cardKey"),
             animatedVisibilityScope = animatedVisibilityScope,
+            enter = fadeIn(tween(190)),
+            exit = fadeOut(tween(150)),
             boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            clipInOverlayDuringTransition = OverlayClip(cardShape)
         )
         val photoSharedMod = if (reduceMotion) Modifier else Modifier.sharedElement(
             state = rememberSharedContentState(key = "client_photo_$cardKey"),
             animatedVisibilityScope = animatedVisibilityScope,
-            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
+            boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion),
+            clipInOverlayDuringTransition = OverlayClip(avatarShape)
         )
         val nameSharedMod = if (reduceMotion) Modifier else Modifier.sharedBounds(
             sharedContentState = rememberSharedContentState(key = "client_name_$cardKey"),
@@ -428,10 +448,10 @@ private fun ClientDirectoryCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(cardSharedMod)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(cardShape)
                 .clickable(onClick = onClick)
                 .testTag("client_card_${client.id}"),
-            shape = RoundedCornerShape(24.dp),
+            shape = cardShape,
             color = IvoryCard,
             border = BorderStroke(1.dp, RoseSandBorder)
         ) {
@@ -445,10 +465,11 @@ private fun ClientDirectoryCard(
                 NailWorkPhoto(
                     photoRef = summary.latestPhotoRef,
                     contentDescription = client.fullName,
+                    decodeSizePx = 240,
                     modifier = Modifier
                         .size(66.dp)
                         .then(photoSharedMod)
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(avatarShape)
                 )
 
                 Column(

@@ -13,10 +13,14 @@ import com.example.data.local.VisitEntity
 import com.example.data.preferences.InMemoryProfessionStore
 import com.example.data.repository.FreshVisitSubmission
 import com.example.data.repository.RozetRepository
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.example.ui.AppStage
 import com.example.ui.RozetViewModel
 import com.example.ui.StudioSheet
+import com.example.ui.components.StudioTab
 import com.example.ui.components.extractTechnicalChipsForVisit
+import com.example.ui.theme.MojoliThemePreset
 import com.example.util.PersianFormatters
 import com.example.util.PrivatePhotoStorage
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -927,6 +932,216 @@ class RozetJourneyUnitTest {
         // All 6 ServiceCategory labels resolve to distinct Persian labels
         val labels = ServiceCatalog.allServices.map { ServiceCategory.label(it.id) }.toSet()
         assertEquals(6, labels.size)
+    }
+
+    @Test
+    fun phase3_privatePhotoParse_isPureZeroDiskIo_andHandlesAllFormats() {
+        // Non-existent path still parses without hitting disk (UI-thread safe)
+        val parsedAbsolute = PrivatePhotoStorage.parsePrivateFileOrNull("/data/user/0/com.example/files/visit_photos/test_1.jpg")
+        assertNotNull(parsedAbsolute)
+        assertEquals("/data/user/0/com.example/files/visit_photos/test_1.jpg", parsedAbsolute!!.path)
+
+        val parsedFileUri = PrivatePhotoStorage.parsePrivateFileOrNull("file:///data/user/0/com.example/files/visit_photos/test_2.jpg")
+        assertNotNull(parsedFileUri)
+        assertEquals("/data/user/0/com.example/files/visit_photos/test_2.jpg", parsedFileUri!!.path)
+
+        // Bundled drawables, blanks, and content URIs return null cleanly
+        assertNull(PrivatePhotoStorage.parsePrivateFileOrNull(null))
+        assertNull(PrivatePhotoStorage.parsePrivateFileOrNull("   "))
+        assertNull(PrivatePhotoStorage.parsePrivateFileOrNull("drawable:work_pastel_french"))
+        assertNull(PrivatePhotoStorage.parsePrivateFileOrNull("content://media/picker/0/photo/1"))
+
+        // Persian number parser preserves exact values without allocating intermediate lists
+        assertEquals(1_250_000L, PersianFormatters.parseTomanInput("۱,۲۵۰,۰۰۰ تومان"))
+        assertEquals(480_000L, PersianFormatters.parseTomanInput("٤٨٠٬٠٠٠"))
+        assertEquals(0L, PersianFormatters.parseTomanInput("   "))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun phase4_frameZeroProfileResolution_andBidirectionalReturnStateIntegrity() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        try {
+            runTest(dispatcher) {
+                val dao = InMemoryRozetDao()
+                val repo = RozetRepository(dao, computationDispatcher = dispatcher)
+                repo.seedDemoDataIfEmpty()
+                val vm = RozetViewModel(
+                    realRepository = repo,
+                    createIsolatedDemoDb = { error("Not needed in this test") }
+                )
+
+                // Keep StateFlows warm exactly as the running Compose UI does
+                val collectorJobs = listOf(
+                    backgroundScope.launch { vm.allClients.collect {} },
+                    backgroundScope.launch { vm.allVisits.collect {} },
+                    backgroundScope.launch { vm.allAppointments.collect {} },
+                    backgroundScope.launch { vm.paymentsWithClients.collect {} }
+                )
+                advanceUntilIdle()
+
+                val targetClient = vm.allClients.value.first()
+                val targetVisit = vm.allVisits.value.first { it.clientId == targetClient.id }
+
+                // 1. Open ClientProfile from an appointment card -> Frame-0 synchronous resolution works immediately
+                vm.openClientProfile(clientId = targetClient.id, sourceCardKey = "appt_42")
+                val immediateDetail = vm.resolveClientDetailImmediate(targetClient.id)
+                assertNotNull(immediateDetail)
+                assertEquals(targetClient.id, immediateDetail!!.client.id)
+                assertEquals(
+                    AppStage.ClientProfile(clientId = targetClient.id, sourceCardKey = "appt_42"),
+                    vm.appStage.value
+                )
+
+                // 2. Rapid duplicate tap on same client must NOT overwrite the originating sourceCardKey
+                vm.openClientProfile(clientId = targetClient.id, sourceCardKey = "client_override_ignored")
+                assertEquals(
+                    "appt_42",
+                    (vm.appStage.value as AppStage.ClientProfile).sourceCardKey
+                )
+
+                // 3. Open FreshVisit from a history card -> rapid double-tap must NOT overwrite workspace
+                val refKey = "history_${targetVisit.id}"
+                vm.openFreshVisitWorkspace(
+                    clientId = targetClient.id,
+                    serviceCategory = targetVisit.serviceCategory,
+                    startedFromPriorSession = true,
+                    sharedReferenceKey = refKey,
+                    referenceVisitId = targetVisit.id
+                )
+                val firstWorkspaceStage = vm.appStage.value as AppStage.FreshVisit
+                assertEquals(refKey, firstWorkspaceStage.workspace.sharedReferenceKey)
+                assertEquals("appt_42", firstWorkspaceStage.returnCardKey)
+
+                vm.openFreshVisitWorkspace(
+                    clientId = targetClient.id,
+                    serviceCategory = targetVisit.serviceCategory,
+                    startedFromPriorSession = false,
+                    sharedReferenceKey = "duplicate_ignored"
+                )
+                assertEquals(firstWorkspaceStage, vm.appStage.value)
+
+                // 4. Back from FreshVisit returns to ClientProfile with original sourceCardKey intact (idempotent)
+                vm.closeFreshVisitWorkspace()
+                assertEquals(
+                    AppStage.ClientProfile(clientId = targetClient.id, sourceCardKey = "appt_42"),
+                    vm.appStage.value
+                )
+                // Calling closeFreshVisitWorkspace again while already on ClientProfile is a safe no-op
+                vm.closeFreshVisitWorkspace()
+                assertEquals(
+                    AppStage.ClientProfile(clientId = targetClient.id, sourceCardKey = "appt_42"),
+                    vm.appStage.value
+                )
+
+                // 5. Back from ClientProfile returns to MainTabs (idempotent on rapid double-back)
+                vm.navigateBackFromProfile()
+                assertEquals(AppStage.MainTabs, vm.appStage.value)
+                vm.navigateBackFromProfile()
+                assertEquals(AppStage.MainTabs, vm.appStage.value)
+
+                // 6. Direct walk-in FreshVisit from MainTabs returns cleanly to MainTabs on back
+                vm.openFreshVisitWorkspace(clientId = null)
+                assertTrue(vm.appStage.value is AppStage.FreshVisit)
+                vm.closeFreshVisitWorkspace()
+                assertEquals(AppStage.MainTabs, vm.appStage.value)
+
+                // 7. MainTabs back hierarchy: closes quick menu first -> returns to TODAY -> then yields to system
+                vm.selectTab(StudioTab.CLIENTS)
+                vm.toggleQuickMenu()
+                assertTrue(vm.isQuickMenuOpen.value)
+                assertTrue(vm.handleMainTabsBack())
+                assertFalse(vm.isQuickMenuOpen.value)
+                assertEquals(StudioTab.CLIENTS, vm.selectedTab.value)
+
+                assertTrue(vm.handleMainTabsBack())
+                assertEquals(StudioTab.TODAY, vm.selectedTab.value)
+
+                assertFalse(vm.handleMainTabsBack())
+
+                collectorJobs.forEach { it.cancel() }
+                advanceUntilIdle()
+            }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun phase5_themes_haveHighContrast_andPersistAcrossRestarts() {
+        fun contrastRatio(a: Color, b: Color): Float {
+            val l1 = maxOf(a.luminance(), b.luminance())
+            val l2 = minOf(a.luminance(), b.luminance())
+            return (l1 + 0.05f) / (l2 + 0.05f)
+        }
+
+        // All 4 salon themes have distinct IDs, distinct Persian titles, 4 swatches, and strong WCAG contrast
+        val presets = MojoliThemePreset.entries
+        assertEquals(4, presets.size)
+        assertEquals(4, presets.map { it.id }.toSet().size)
+        assertEquals(4, presets.map { it.persianTitle }.toSet().size)
+
+        presets.forEach { preset ->
+            val p = preset.palette
+            assertEquals(4, p.swatches.size)
+            assertEquals(preset, MojoliThemePreset.fromId(preset.id))
+            // Body ink on porcelain background & white card must exceed 10:1
+            assertTrue(
+                "Ink contrast too low on ${preset.id}",
+                contrastRatio(p.ink, p.background) >= 10f
+            )
+            // White label on primary CTA must meet WCAG AA (>= 4.5:1)
+            assertTrue(
+                "Primary CTA contrast too low on ${preset.id}",
+                contrastRatio(Color.White, p.primary) >= 4.5f
+            )
+            // Container text on container surface must exceed 6:1
+            assertTrue(
+                "Primary container contrast too low on ${preset.id}",
+                contrastRatio(p.onPrimaryContainer, p.primaryContainer) >= 6f
+            )
+            // Muted text on card must exceed 4.5:1 for daily readability
+            assertTrue(
+                "Muted text contrast too low on ${preset.id}",
+                contrastRatio(p.mutedText, p.card) >= 4.5f
+            )
+        }
+
+        // Unknown / null IDs fall back safely to ROSE_CREAM
+        assertEquals(MojoliThemePreset.ROSE_CREAM, MojoliThemePreset.fromId(null))
+        assertEquals(MojoliThemePreset.ROSE_CREAM, MojoliThemePreset.fromId("unknown_theme"))
+
+        // Theme selection persists in ProfessionStore and survives ViewModel recreation
+        val dao = InMemoryRozetDao()
+        val repo = RozetRepository(dao)
+        val store = InMemoryProfessionStore(
+            initialCompleted = true,
+            initialServices = listOf(ServiceCategory.NAIL, ServiceCategory.LASH)
+        )
+        val vm1 = RozetViewModel(
+            realRepository = repo,
+            professionStore = store,
+            createIsolatedDemoDb = { error("Not needed") }
+        )
+        assertEquals(MojoliThemePreset.ROSE_CREAM, vm1.selectedTheme.value)
+        vm1.openThemeSheet()
+        assertTrue(vm1.isThemeSheetOpen.value)
+
+        vm1.selectTheme(MojoliThemePreset.PEACH_CORAL)
+        assertEquals(MojoliThemePreset.PEACH_CORAL, vm1.selectedTheme.value)
+        assertEquals(MojoliThemePreset.PEACH_CORAL.id, store.loadConfig().selectedThemeId)
+        vm1.dismissThemeSheet()
+        assertFalse(vm1.isThemeSheetOpen.value)
+
+        // Simulate app restart with the same store -> restores PEACH_CORAL immediately
+        val vm2 = RozetViewModel(
+            realRepository = repo,
+            professionStore = store,
+            createIsolatedDemoDb = { error("Not needed") }
+        )
+        assertEquals(MojoliThemePreset.PEACH_CORAL, vm2.selectedTheme.value)
+        assertEquals(listOf(ServiceCategory.NAIL, ServiceCategory.LASH), vm2.enabledServices.value)
     }
 
     /**
