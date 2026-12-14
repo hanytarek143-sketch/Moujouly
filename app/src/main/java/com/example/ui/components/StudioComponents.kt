@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,9 +61,11 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -107,6 +110,100 @@ private val horizontalPagerIsolationConnection = object : NestedScrollConnection
  */
 fun Modifier.isolateHorizontalRowFromPager(): Modifier =
     this.nestedScroll(horizontalPagerIsolationConnection)
+
+/**
+ * Single stationary studio silk backdrop shared behind all tabs and profile transitions.
+ * Never scrolls, slides, or splits when navigating between pages so only UI elements glide.
+ */
+@Composable
+fun MojoliAmbientStudioBackdrop(
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalMojoliPalette.current
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .drawWithCache {
+                val topLeftCenter = Offset(size.width * 0.14f, size.height * 0.06f)
+                val topLeftRadius = size.width * 0.74f
+                val topLeftBrush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.primaryContainer.copy(alpha = 0.52f),
+                        Color.Transparent
+                    ),
+                    center = topLeftCenter,
+                    radius = topLeftRadius
+                )
+                val topRightCenter = Offset(size.width * 0.90f, size.height * 0.18f)
+                val topRightRadius = size.width * 0.56f
+                val topRightBrush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.tertiaryContainer.copy(alpha = 0.62f),
+                        Color.Transparent
+                    ),
+                    center = topRightCenter,
+                    radius = topRightRadius
+                )
+                val bottomGlowCenter = Offset(size.width * 0.50f, size.height * 0.96f)
+                val bottomGlowRadius = size.width * 0.68f
+                val bottomGlowBrush = Brush.radialGradient(
+                    colors = listOf(
+                        palette.primaryContainer.copy(alpha = 0.24f),
+                        Color.Transparent
+                    ),
+                    center = bottomGlowCenter,
+                    radius = bottomGlowRadius
+                )
+                onDrawBehind {
+                    drawCircle(brush = topLeftBrush, radius = topLeftRadius, center = topLeftCenter)
+                    drawCircle(brush = topRightBrush, radius = topRightRadius, center = topRightCenter)
+                    drawCircle(brush = bottomGlowBrush, radius = bottomGlowRadius, center = bottomGlowCenter)
+                }
+            }
+            .testTag("mojoli_fixed_studio_backdrop")
+    )
+}
+
+/**
+ * Zero-recomposition GPU draw-phase glide for individual UI sections inside HorizontalPager.
+ * Reads [pageOffsetProvider] exclusively inside [graphicsLayer] so headers, hero metrics,
+ * and cards subtly separate and settle across the stationary backdrop at 120fps.
+ *
+ * - Respects RTL and LTR swipe physics strictly in the natural direction of travel.
+ * - Identity transform at rest (offset == 0f) so SharedTransitionLayout bounds stay exact.
+ * - Honors [reduceMotion] by replacing spatial parallax with a calm opacity dissolve.
+ */
+@Composable
+fun Modifier.mojoliPagerElementGlide(
+    pageOffsetProvider: () -> Float,
+    depthShift: Dp = 12.dp,
+    verticalLift: Dp = 0.dp,
+    fadeStrength: Float = 1.08f,
+    reduceMotion: Boolean = false
+): Modifier {
+    val directionSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
+    return this.graphicsLayer {
+        val signedOffset = pageOffsetProvider().coerceIn(-1f, 1f)
+        val absOffset = abs(signedOffset)
+        if (absOffset < 0.0005f) {
+            translationX = 0f
+            translationY = 0f
+            alpha = 1f
+            return@graphicsLayer
+        }
+        if (reduceMotion) {
+            translationX = 0f
+            translationY = 0f
+            alpha = (1f - absOffset * 0.85f).coerceIn(0f, 1f)
+        } else {
+            val easedProgress = absOffset * absOffset * (3f - 2f * absOffset) // smoothstep
+            translationX = directionSign * signedOffset * depthShift.toPx()
+            translationY = easedProgress * verticalLift.toPx()
+            alpha = (1f - easedProgress * fadeStrength).coerceIn(0f, 1f)
+        }
+    }
+}
 
 @Composable
 private fun rememberPhotoPlaceholderBrush(): Brush {

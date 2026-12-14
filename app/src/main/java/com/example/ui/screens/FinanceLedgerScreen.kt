@@ -64,6 +64,7 @@ import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.isolateHorizontalRowFromPager
+import com.example.ui.components.mojoliPagerElementGlide
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.CoralAlert
@@ -101,6 +102,7 @@ fun FinanceLedgerScreen(
     onExitDemoMode: () -> Unit,
     todayDateKey: String = PersianFormatters.todayDateKey(),
     listState: LazyListState = rememberLazyListState(),
+    pageOffsetProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     val totalCollected = remember(payments) { payments.sumOf { it.payment.amount } }
@@ -140,7 +142,6 @@ fun FinanceLedgerScreen(
         state = listState,
         modifier = modifier
             .fillMaxSize()
-            .background(SilkPorcelain)
             .statusBarsPadding(),
         contentPadding = PaddingValues(
             start = 20.dp,
@@ -152,12 +153,29 @@ fun FinanceLedgerScreen(
     ) {
         if (isDemoMode) {
             item(key = "demo_banner", contentType = "banner") {
-                DemoModeBanner(onExitDemoMode = onExitDemoMode)
+                Box(
+                    modifier = Modifier.mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 28.dp,
+                        fadeStrength = 1.18f,
+                        reduceMotion = reduceMotion
+                    )
+                ) {
+                    DemoModeBanner(onExitDemoMode = onExitDemoMode)
+                }
             }
         }
 
         item(key = "finance_header", contentType = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.mojoliPagerElementGlide(
+                    pageOffsetProvider = pageOffsetProvider,
+                    depthShift = 26.dp,
+                    fadeStrength = 1.15f,
+                    reduceMotion = reduceMotion
+                ),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = "گزارش دریافتی‌ها بر اساس تاریخ واقعی پرداخت",
                     style = MaterialTheme.typography.labelLarge,
@@ -173,7 +191,15 @@ fun FinanceLedgerScreen(
 
         item(key = "revenue_hero", contentType = "hero") {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 16.dp,
+                        verticalLift = 6.dp,
+                        fadeStrength = 1.02f,
+                        reduceMotion = reduceMotion
+                    ),
                 shape = RoundedCornerShape(28.dp),
                 color = VelvetDockBg,
                 shadowElevation = 6.dp
@@ -280,7 +306,15 @@ fun FinanceLedgerScreen(
         if (pendingDeposits.isNotEmpty()) {
             item(key = "pending_deposits_card") {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 12.dp,
+                            verticalLift = 8.dp,
+                            fadeStrength = 1.0f,
+                            reduceMotion = reduceMotion
+                        ),
                     shape = RoundedCornerShape(24.dp),
                     color = ChampagneGoldContainer.copy(alpha = 0.72f),
                     border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.35f))
@@ -358,6 +392,13 @@ fun FinanceLedgerScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 12.dp,
+                            verticalLift = 8.dp,
+                            fadeStrength = 1.0f,
+                            reduceMotion = reduceMotion
+                        )
                         .testTag("canceled_deposits_card"),
                     shape = RoundedCornerShape(24.dp),
                     color = CoralAlertContainer,
@@ -444,7 +485,15 @@ fun FinanceLedgerScreen(
 
         item(key = "method_breakdown") {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 10.dp,
+                        verticalLift = 8.dp,
+                        fadeStrength = 1.0f,
+                        reduceMotion = reduceMotion
+                    ),
                 shape = RoundedCornerShape(24.dp),
                 color = IvoryCard,
                 border = BorderStroke(1.dp, RoseSandBorder)
@@ -486,7 +535,15 @@ fun FinanceLedgerScreen(
         item(key = "method_filters") {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.isolateHorizontalRowFromPager()
+                modifier = Modifier
+                    .mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 12.dp,
+                        verticalLift = 6.dp,
+                        fadeStrength = 1.08f,
+                        reduceMotion = reduceMotion
+                    )
+                    .isolateHorizontalRowFromPager()
             ) {
                 item {
                     StudioFilterChip(
@@ -523,7 +580,15 @@ fun FinanceLedgerScreen(
         if (payments.isEmpty()) {
             item(key = "empty_finance") {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 6.dp,
+                            verticalLift = 10.dp,
+                            fadeStrength = 1.0f,
+                            reduceMotion = reduceMotion
+                        ),
                     shape = RoundedCornerShape(24.dp),
                     color = IvoryCard,
                     border = BorderStroke(1.dp, RoseSandBorder)
@@ -564,6 +629,13 @@ fun FinanceLedgerScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 6.dp,
+                            verticalLift = 10.dp,
+                            fadeStrength = 1.0f,
+                            reduceMotion = reduceMotion
+                        )
                         .testTag("finance_filter_empty_card"),
                     shape = RoundedCornerShape(22.dp),
                     color = IvoryCard,
@@ -606,14 +678,24 @@ fun FinanceLedgerScreen(
                 contentType = { "payment_card" }
             ) { item ->
                 val paymentCardKey = "payment_${item.payment.id}"
-                PaymentLedgerCard(
-                    item = item,
-                    cardKey = paymentCardKey,
-                    reduceMotion = reduceMotion,
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    onClick = { onOpenClientProfile(item.payment.clientId, paymentCardKey) }
-                )
+                Box(
+                    modifier = Modifier.mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 5.dp,
+                        verticalLift = 10.dp,
+                        fadeStrength = 0.96f,
+                        reduceMotion = reduceMotion
+                    )
+                ) {
+                    PaymentLedgerCard(
+                        item = item,
+                        cardKey = paymentCardKey,
+                        reduceMotion = reduceMotion,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        onClick = { onOpenClientProfile(item.payment.clientId, paymentCardKey) }
+                    )
+                }
             }
         }
     }

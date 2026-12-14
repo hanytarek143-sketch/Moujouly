@@ -204,9 +204,7 @@ fun ClientProfileScreen(
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(SilkPorcelain)
+        modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
             state = listState,

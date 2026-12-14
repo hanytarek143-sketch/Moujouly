@@ -71,6 +71,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
 import com.example.ui.components.isolateHorizontalRowFromPager
+import com.example.ui.components.mojoliPagerElementGlide
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.EspressoPlumInk
@@ -106,6 +107,7 @@ fun ClientsDirectoryScreen(
     onEnterDemoMode: () -> Unit,
     onExitDemoMode: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
+    pageOffsetProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     val clientNamesById = remember(clients) {
@@ -147,7 +149,6 @@ fun ClientsDirectoryScreen(
         state = listState,
         modifier = modifier
             .fillMaxSize()
-            .background(SilkPorcelain)
             .statusBarsPadding(),
         contentPadding = PaddingValues(
             start = 20.dp,
@@ -159,13 +160,29 @@ fun ClientsDirectoryScreen(
     ) {
         if (isDemoMode) {
             item(key = "demo_banner", contentType = "banner") {
-                DemoModeBanner(onExitDemoMode = onExitDemoMode)
+                Box(
+                    modifier = Modifier.mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 28.dp,
+                        fadeStrength = 1.18f,
+                        reduceMotion = reduceMotion
+                    )
+                ) {
+                    DemoModeBanner(onExitDemoMode = onExitDemoMode)
+                }
             }
         }
 
         item(key = "clients_header", contentType = "header") {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 26.dp,
+                        fadeStrength = 1.15f,
+                        reduceMotion = reduceMotion
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -233,6 +250,13 @@ fun ClientsDirectoryScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 18.dp,
+                        verticalLift = 5.dp,
+                        fadeStrength = 1.10f,
+                        reduceMotion = reduceMotion
+                    )
                     .testTag("clients_search_input")
             )
         }
@@ -240,7 +264,15 @@ fun ClientsDirectoryScreen(
         item(key = "filter_chips") {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.isolateHorizontalRowFromPager()
+                modifier = Modifier
+                    .mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 14.dp,
+                        verticalLift = 6.dp,
+                        fadeStrength = 1.08f,
+                        reduceMotion = reduceMotion
+                    )
+                    .isolateHorizontalRowFromPager()
             ) {
                 items(ClientFilter.entries) { filter ->
                     StudioFilterChip(
@@ -255,7 +287,16 @@ fun ClientsDirectoryScreen(
 
         if (searchQuery.isBlank() && recentLookbook.isNotEmpty()) {
             item(key = "lookbook_strip") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 10.dp,
+                        verticalLift = 8.dp,
+                        fadeStrength = 1.0f,
+                        reduceMotion = reduceMotion
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -292,7 +333,15 @@ fun ClientsDirectoryScreen(
         if (clients.isEmpty()) {
             item(key = "empty_clients") {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 6.dp,
+                            verticalLift = 10.dp,
+                            fadeStrength = 1.0f,
+                            reduceMotion = reduceMotion
+                        ),
                     shape = RoundedCornerShape(24.dp),
                     color = IvoryCard,
                     border = BorderStroke(1.dp, RoseSandBorder)
@@ -355,6 +404,13 @@ fun ClientsDirectoryScreen(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 6.dp,
+                            verticalLift = 10.dp,
+                            fadeStrength = 1.0f,
+                            reduceMotion = reduceMotion
+                        )
                         .testTag("clients_filter_empty_card"),
                     shape = RoundedCornerShape(22.dp),
                     color = IvoryCard,
@@ -407,15 +463,25 @@ fun ClientsDirectoryScreen(
             ) { summary ->
                 val cardKey = "client_${summary.client.id}"
                 val isDuplicateName = PersianFormatters.normalizeForSearch(summary.client.fullName) in duplicateNormalizedNames
-                ClientDirectoryCard(
-                    summary = summary,
-                    cardKey = cardKey,
-                    isDuplicateName = isDuplicateName,
-                    reduceMotion = reduceMotion,
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    onClick = { onOpenClientProfile(summary.client.id, cardKey) }
-                )
+                Box(
+                    modifier = Modifier.mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 5.dp,
+                        verticalLift = 10.dp,
+                        fadeStrength = 0.96f,
+                        reduceMotion = reduceMotion
+                    )
+                ) {
+                    ClientDirectoryCard(
+                        summary = summary,
+                        cardKey = cardKey,
+                        isDuplicateName = isDuplicateName,
+                        reduceMotion = reduceMotion,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        onClick = { onOpenClientProfile(summary.client.id, cardKey) }
+                    )
+                }
             }
         }
     }

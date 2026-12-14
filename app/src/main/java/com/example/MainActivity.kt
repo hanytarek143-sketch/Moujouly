@@ -72,6 +72,7 @@ import com.example.ui.AppStage
 import com.example.ui.RozetViewModel
 import com.example.ui.StudioSheet
 import com.example.ui.components.FullScreenPhotoLightboxOverlay
+import com.example.ui.components.MojoliAmbientStudioBackdrop
 import com.example.ui.components.RozetMorphingBottomBarOverlay
 import com.example.ui.components.StudioTab
 import com.example.ui.screens.ClientProfileScreen
@@ -250,6 +251,9 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // Single stationary silk studio backdrop: NEVER slides, splits, or shrinks across tabs/profile
+        MojoliAmbientStudioBackdrop(modifier = Modifier.fillMaxSize())
+
         // Signature Bidirectional Spatial Continuity Stage:
         // 1. MainTabs <-> ClientProfile (tapped card expands into Profile Header and morphs back to its exact slot)
         // 2. ClientProfile <-> FreshVisit (history/reference card morphs into Top Reference Ribbon and returns cleanly)
@@ -299,30 +303,22 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                                 .testTag("main_tabs_horizontal_pager")
                         ) { pageIndex ->
                             val tab = StudioTab.entries[pageIndex]
-                            val pageModifier = if (reduceMotion) {
-                                Modifier.fillMaxSize()
-                            } else {
-                                Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        val pageOffset = abs(
-                                            (pagerState.currentPage - pageIndex) +
-                                                pagerState.currentPageOffsetFraction
-                                        ).coerceIn(0f, 1f)
-                                        val scale = 1f - (0.015f * pageOffset)
-                                        scaleX = scale
-                                        scaleY = scale
-                                        alpha = 1f - (0.10f * pageOffset)
-                                    }
+                            // Read exclusively inside draw-phase graphicsLayer blocks -> 0 recompositions/frame
+                            val pageOffsetProvider = remember(pagerState, pageIndex) {
+                                {
+                                    (pagerState.currentPage - pageIndex) +
+                                        pagerState.currentPageOffsetFraction
+                                }
                             }
 
-                            Box(modifier = pageModifier) {
+                            Box(modifier = Modifier.fillMaxSize()) {
                                 when (tab) {
                                     StudioTab.TODAY -> TodayTabHost(
                                         viewModel = viewModel,
                                         isDemoMode = isDemoMode,
                                         reduceMotion = reduceMotion,
                                         listState = todayListState,
+                                        pageOffsetProvider = pageOffsetProvider,
                                         sharedTransitionScope = sharedScope,
                                         animatedVisibilityScope = stageAnimatedScope
                                     )
@@ -332,6 +328,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                                         isDemoMode = isDemoMode,
                                         reduceMotion = reduceMotion,
                                         listState = clientsListState,
+                                        pageOffsetProvider = pageOffsetProvider,
                                         sharedTransitionScope = sharedScope,
                                         animatedVisibilityScope = stageAnimatedScope
                                     )
@@ -341,6 +338,7 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
                                         isDemoMode = isDemoMode,
                                         reduceMotion = reduceMotion,
                                         listState = financeListState,
+                                        pageOffsetProvider = pageOffsetProvider,
                                         sharedTransitionScope = sharedScope,
                                         animatedVisibilityScope = stageAnimatedScope
                                     )
@@ -474,6 +472,7 @@ private fun TodayTabHost(
     isDemoMode: Boolean,
     reduceMotion: Boolean,
     listState: LazyListState,
+    pageOffsetProvider: () -> Float,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope
 ) {
@@ -524,7 +523,8 @@ private fun TodayTabHost(
         onOpenSettings = viewModel::openSettingsSheet,
         onEnterDemoMode = viewModel::enterDemoMode,
         onExitDemoMode = viewModel::exitDemoMode,
-        listState = listState
+        listState = listState,
+        pageOffsetProvider = pageOffsetProvider
     )
 }
 
@@ -535,6 +535,7 @@ private fun ClientsTabHost(
     isDemoMode: Boolean,
     reduceMotion: Boolean,
     listState: LazyListState,
+    pageOffsetProvider: () -> Float,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope
 ) {
@@ -559,7 +560,8 @@ private fun ClientsTabHost(
         onAddClient = { viewModel.openNewClientSheet() },
         onEnterDemoMode = viewModel::enterDemoMode,
         onExitDemoMode = viewModel::exitDemoMode,
-        listState = listState
+        listState = listState,
+        pageOffsetProvider = pageOffsetProvider
     )
 }
 
@@ -570,6 +572,7 @@ private fun FinanceTabHost(
     isDemoMode: Boolean,
     reduceMotion: Boolean,
     listState: LazyListState,
+    pageOffsetProvider: () -> Float,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope
 ) {
@@ -594,7 +597,8 @@ private fun FinanceTabHost(
         onOpenClientProfile = viewModel::openClientProfile,
         onExitDemoMode = viewModel::exitDemoMode,
         todayDateKey = todayDateKey,
-        listState = listState
+        listState = listState,
+        pageOffsetProvider = pageOffsetProvider
     )
 }
 

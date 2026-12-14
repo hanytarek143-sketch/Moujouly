@@ -94,6 +94,7 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
 import com.example.ui.components.isolateHorizontalRowFromPager
+import com.example.ui.components.mojoliPagerElementGlide
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberHoney
 import com.example.ui.theme.ChampagneGold
@@ -149,6 +150,7 @@ fun TodayScheduleScreen(
     onEnterDemoMode: () -> Unit,
     onExitDemoMode: () -> Unit,
     listState: LazyListState = rememberLazyListState(),
+    pageOffsetProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     val isSelectedToday = selectedDateKey == todayDateKey
@@ -200,38 +202,8 @@ fun TodayScheduleScreen(
         }
     }
 
-    val palette = LocalMojoliPalette.current
-
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.background)
-            .drawWithCache {
-                val topLeftCenter = Offset(size.width * 0.15f, size.height * 0.06f)
-                val topLeftRadius = size.width * 0.72f
-                val topLeftBrush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.primaryContainer.copy(alpha = 0.55f),
-                        Color.Transparent
-                    ),
-                    center = topLeftCenter,
-                    radius = topLeftRadius
-                )
-                val topRightCenter = Offset(size.width * 0.90f, size.height * 0.18f)
-                val topRightRadius = size.width * 0.52f
-                val topRightBrush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.tertiaryContainer.copy(alpha = 0.65f),
-                        Color.Transparent
-                    ),
-                    center = topRightCenter,
-                    radius = topRightRadius
-                )
-                onDrawBehind {
-                    drawCircle(brush = topLeftBrush, radius = topLeftRadius, center = topLeftCenter)
-                    drawCircle(brush = topRightBrush, radius = topRightRadius, center = topRightCenter)
-                }
-            }
+        modifier = modifier.fillMaxSize()
     ) {
         LazyColumn(
             state = listState,
@@ -248,21 +220,39 @@ fun TodayScheduleScreen(
         ) {
             if (isDemoMode) {
                 item(key = "demo_banner", contentType = "banner") {
-                    DemoModeBanner(onExitDemoMode = onExitDemoMode)
+                    Box(
+                        modifier = Modifier.mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 28.dp,
+                            fadeStrength = 1.18f,
+                            reduceMotion = reduceMotion
+                        )
+                    ) {
+                        DemoModeBanner(onExitDemoMode = onExitDemoMode)
+                    }
                 }
             }
 
             item(key = "header", contentType = "header") {
-                StudioScheduleHeader(
-                    selectedDateKey = selectedDateKey,
-                    todayDateKey = todayDateKey,
-                    enabledServices = enabledServices,
-                    reduceMotion = reduceMotion,
-                    onSelectDateKey = onSelectDateKey,
-                    onSelectToday = onSelectToday,
-                    onOpenCalendar = onOpenCalendar,
-                    onOpenSettings = onOpenSettings
-                )
+                Box(
+                    modifier = Modifier.mojoliPagerElementGlide(
+                        pageOffsetProvider = pageOffsetProvider,
+                        depthShift = 26.dp,
+                        fadeStrength = 1.15f,
+                        reduceMotion = reduceMotion
+                    )
+                ) {
+                    StudioScheduleHeader(
+                        selectedDateKey = selectedDateKey,
+                        todayDateKey = todayDateKey,
+                        enabledServices = enabledServices,
+                        reduceMotion = reduceMotion,
+                        onSelectDateKey = onSelectDateKey,
+                        onSelectToday = onSelectToday,
+                        onOpenCalendar = onOpenCalendar,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
             }
 
             item(key = "metrics", contentType = "metrics") {
@@ -273,7 +263,15 @@ fun TodayScheduleScreen(
                     }
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 16.dp,
+                            verticalLift = 6.dp,
+                            fadeStrength = 1.05f,
+                            reduceMotion = reduceMotion
+                        ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     EditorialSummaryCard(
@@ -298,31 +296,60 @@ fun TodayScheduleScreen(
             if (spotlightAppointment != null && isSelectedToday) {
                 item(key = "spotlight_${spotlightAppointment.appointment.id}", contentType = "spotlight") {
                     val heroCardKey = "hero_${spotlightAppointment.appointment.id}"
-                    HeroSpotlightAppointmentCard(
-                        item = spotlightAppointment,
-                        cardKey = heroCardKey,
-                        reduceMotion = reduceMotion,
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        onOpenProfile = {
-                            onOpenClientProfile(spotlightAppointment.client.id, heroCardKey)
-                        },
-                        onStartFreshVisit = { onStartFreshVisitFromAppointment(spotlightAppointment) },
-                        onManageAppointment = { onManageAppointment(spotlightAppointment.appointment.id) }
-                    )
+                    Box(
+                        modifier = Modifier.mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 10.dp,
+                            verticalLift = 8.dp,
+                            fadeStrength = 0.98f,
+                            reduceMotion = reduceMotion
+                        )
+                    ) {
+                        HeroSpotlightAppointmentCard(
+                            item = spotlightAppointment,
+                            cardKey = heroCardKey,
+                            reduceMotion = reduceMotion,
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            onOpenProfile = {
+                                onOpenClientProfile(spotlightAppointment.client.id, heroCardKey)
+                            },
+                            onStartFreshVisit = { onStartFreshVisitFromAppointment(spotlightAppointment) },
+                            onManageAppointment = { onManageAppointment(spotlightAppointment.appointment.id) }
+                        )
+                    }
                 }
             }
 
             if (!isDemoMode && totalClientCount == 0 && appointments.isEmpty() && isSelectedToday) {
                 item(key = "real_studio_welcome") {
-                    RealStudioWelcomeCard(
-                        onAddClient = onAddClient,
-                        onEnterDemoMode = onEnterDemoMode
-                    )
+                    Box(
+                        modifier = Modifier.mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 8.dp,
+                            verticalLift = 10.dp,
+                            fadeStrength = 1.0f,
+                            reduceMotion = reduceMotion
+                        )
+                    ) {
+                        RealStudioWelcomeCard(
+                            onAddClient = onAddClient,
+                            onEnterDemoMode = onEnterDemoMode
+                        )
+                    }
                 }
             } else {
                 item(key = "timeline_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier.mojoliPagerElementGlide(
+                            pageOffsetProvider = pageOffsetProvider,
+                            depthShift = 14.dp,
+                            verticalLift = 5.dp,
+                            fadeStrength = 1.12f,
+                            reduceMotion = reduceMotion
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -360,17 +387,37 @@ fun TodayScheduleScreen(
 
                 if (appointments.isEmpty()) {
                     item(key = "empty_schedule") {
-                        EmptyScheduleCard(
-                            dayTitle = selectedDayTitle,
-                            onAddAppointment = onAddAppointment
-                        )
+                        Box(
+                            modifier = Modifier.mojoliPagerElementGlide(
+                                pageOffsetProvider = pageOffsetProvider,
+                                depthShift = 6.dp,
+                                verticalLift = 10.dp,
+                                fadeStrength = 1.0f,
+                                reduceMotion = reduceMotion
+                            )
+                        ) {
+                            EmptyScheduleCard(
+                                dayTitle = selectedDayTitle,
+                                onAddAppointment = onAddAppointment
+                            )
+                        }
                     }
                 } else if (filteredAppointments.isEmpty()) {
                     item(key = "filter_empty_schedule") {
-                        FilterEmptyScheduleCard(
-                            filterLabel = scheduleFilter.label,
-                            onResetFilter = { onSelectFilter(ScheduleFilter.ALL) }
-                        )
+                        Box(
+                            modifier = Modifier.mojoliPagerElementGlide(
+                                pageOffsetProvider = pageOffsetProvider,
+                                depthShift = 6.dp,
+                                verticalLift = 10.dp,
+                                fadeStrength = 1.0f,
+                                reduceMotion = reduceMotion
+                            )
+                        ) {
+                            FilterEmptyScheduleCard(
+                                filterLabel = scheduleFilter.label,
+                                onResetFilter = { onSelectFilter(ScheduleFilter.ALL) }
+                            )
+                        }
                     }
                 } else {
                     itemsIndexed(
@@ -379,18 +426,28 @@ fun TodayScheduleScreen(
                         contentType = { _, _ -> "appointment_card" }
                     ) { index, item ->
                         val apptCardKey = "appt_${item.appointment.id}"
-                        AppointmentTimelineCard(
-                            item = item,
-                            cardKey = apptCardKey,
-                            isLast = index == filteredAppointments.lastIndex,
-                            reduceMotion = reduceMotion,
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            onOpenProfile = { onOpenClientProfile(item.client.id, apptCardKey) },
-                            onStartAppointment = { onStartAppointment(item.appointment.id) },
-                            onStartFreshVisit = { onStartFreshVisitFromAppointment(item) },
-                            onManageAppointment = { onManageAppointment(item.appointment.id) }
-                        )
+                        Box(
+                            modifier = Modifier.mojoliPagerElementGlide(
+                                pageOffsetProvider = pageOffsetProvider,
+                                depthShift = 5.dp,
+                                verticalLift = 10.dp,
+                                fadeStrength = 0.96f,
+                                reduceMotion = reduceMotion
+                            )
+                        ) {
+                            AppointmentTimelineCard(
+                                item = item,
+                                cardKey = apptCardKey,
+                                isLast = index == filteredAppointments.lastIndex,
+                                reduceMotion = reduceMotion,
+                                sharedTransitionScope = sharedTransitionScope,
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                onOpenProfile = { onOpenClientProfile(item.client.id, apptCardKey) },
+                                onStartAppointment = { onStartAppointment(item.appointment.id) },
+                                onStartFreshVisit = { onStartFreshVisitFromAppointment(item) },
+                                onManageAppointment = { onManageAppointment(item.appointment.id) }
+                            )
+                        }
                     }
                 }
             }

@@ -97,9 +97,9 @@ object StudioMotionSpecs {
         else spring<T>(dampingRatio = dampingRatio, stiffness = stiffness)
 
     /**
-     * Unified bidirectional choreography for spatial stage transitions:
+     * Unified bidirectional choreography over the stationary studio silk backdrop:
      * - MainTabs <-> ClientProfile: shared card morphs directly into/out of Profile Header while
-     *   the underlying tabs gently yield/settle in depth (0.97f <-> 1.0f).
+     *   surrounding elements dissolve cleanly without shrinking the whole screen like a flat photo.
      * - ClientProfile <-> FreshVisit (with shared reference ribbon): ribbon morphs seamlessly while
      *   the Silk Porcelain fresh sheet unfurls on enter and tucks back down on exit.
      * - MainTabs <-> FreshVisit (direct/walk-in without shared ribbon): cohesive sheet unfurl/tuck.
@@ -116,52 +116,46 @@ object StudioMotionSpecs {
         }
 
         val transform = when {
-            // Forward: MainTabs -> ClientProfile (card morphs up into header)
+            // Forward: MainTabs -> ClientProfile (shared card morphs up over still backdrop)
             initialStage is AppStage.MainTabs && targetStage is AppStage.ClientProfile -> {
-                fadeIn(tween(210, easing = FastOutSlowInEasing)) togetherWith
-                    (scaleOut(targetScale = 0.97f, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                        fadeOut(tween(170, easing = FastOutLinearInEasing)))
+                fadeIn(tween(220, delayMillis = 25, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(140, easing = FastOutLinearInEasing))
             }
 
             // Return: ClientProfile -> MainTabs (header morphs right back into the exact list card)
             initialStage is AppStage.ClientProfile && targetStage is AppStage.MainTabs -> {
-                (scaleIn(initialScale = 0.97f, animationSpec = tween(230, easing = FastOutSlowInEasing)) +
-                    fadeIn(tween(190, easing = FastOutSlowInEasing))) togetherWith
-                    fadeOut(tween(170, easing = FastOutLinearInEasing))
+                fadeIn(tween(210, delayMillis = 25, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(145, easing = FastOutLinearInEasing))
             }
 
             // Forward: ClientProfile -> FreshVisit (reference card morphs into top ribbon)
             initialStage is AppStage.ClientProfile && targetStage is AppStage.FreshVisit -> {
-                fadeIn(tween(190, easing = FastOutSlowInEasing)) togetherWith
-                    (scaleOut(targetScale = 0.98f, animationSpec = tween(200, easing = FastOutSlowInEasing)) +
-                        fadeOut(tween(160, easing = FastOutLinearInEasing)))
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(145, easing = FastOutLinearInEasing))
             }
 
             // Return: FreshVisit -> ClientProfile (ribbon morphs back to exact card, sheet tucks away)
             initialStage is AppStage.FreshVisit && targetStage is AppStage.ClientProfile -> {
-                (scaleIn(initialScale = 0.98f, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                    fadeIn(tween(190, easing = FastOutSlowInEasing))) togetherWith
-                    fadeOut(tween(175, easing = FastOutLinearInEasing))
+                fadeIn(tween(200, delayMillis = 20, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(160, easing = FastOutLinearInEasing))
             }
 
             // Direct Forward: MainTabs -> FreshVisit (walk-in or direct from appointment button)
             initialStage is AppStage.MainTabs && targetStage is AppStage.FreshVisit -> {
                 (slideInVertically(
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
-                    initialOffsetY = { it / 7 }
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                    initialOffsetY = { it / 8 }
                 ) + fadeIn(tween(200, easing = FastOutSlowInEasing))) togetherWith
-                    (scaleOut(targetScale = 0.97f, animationSpec = tween(210)) +
-                        fadeOut(tween(165, easing = FastOutLinearInEasing)))
+                    fadeOut(tween(150, easing = FastOutLinearInEasing))
             }
 
             // Direct Return: FreshVisit -> MainTabs
             initialStage is AppStage.FreshVisit && targetStage is AppStage.MainTabs -> {
-                (scaleIn(initialScale = 0.97f, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
-                    fadeIn(tween(185))) togetherWith
+                fadeIn(tween(190, delayMillis = 20, easing = FastOutSlowInEasing)) togetherWith
                     (slideOutVertically(
                         animationSpec = tween(195, easing = FastOutSlowInEasing),
-                        targetOffsetY = { it / 7 }
-                    ) + fadeOut(tween(160, easing = FastOutLinearInEasing)))
+                        targetOffsetY = { it / 8 }
+                    ) + fadeOut(tween(155, easing = FastOutLinearInEasing)))
             }
 
             else -> fadeIn(tween(180)) togetherWith fadeOut(tween(150))
@@ -203,14 +197,15 @@ object StudioMotionSpecs {
     }
 
     /**
-     * Silky critically-damped snap spec for programmatic tab taps on HorizontalPager.
+     * Silky critically-damped snap spec for programmatic tab taps on HorizontalPager
+     * so elements glide smoothly across the stationary studio backdrop.
      */
     fun pagerTabSnapSpec(reduceMotion: Boolean) = if (reduceMotion) {
         tween<Float>(durationMillis = 1)
     } else {
         spring<Float>(
-            dampingRatio = 0.88f,
-            stiffness = 340f
+            dampingRatio = 0.94f,
+            stiffness = 270f
         )
     }
 }
