@@ -4,10 +4,12 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,7 +66,11 @@ import com.example.ui.components.NailWorkPhoto
 import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.isolateHorizontalRowFromPager
+import com.example.ui.components.mojoliCardDepth
 import com.example.ui.components.mojoliPagerElementGlide
+import com.example.ui.components.mojoliTactileScale
+import com.example.ui.components.mojoliVelvetSpotlight
+import com.example.ui.components.rememberMojoliVelvetRimBrush
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.CoralAlert
@@ -170,8 +176,9 @@ fun FinanceLedgerScreen(
             Column(
                 modifier = Modifier.mojoliPagerElementGlide(
                     pageOffsetProvider = pageOffsetProvider,
-                    depthShift = 26.dp,
+                    depthShift = 34.dp,
                     fadeStrength = 1.15f,
+                    microScale = 0.014f,
                     reduceMotion = reduceMotion
                 ),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -190,24 +197,29 @@ fun FinanceLedgerScreen(
         }
 
         item(key = "revenue_hero", contentType = "hero") {
+            val heroShape = remember { RoundedCornerShape(28.dp) }
+            val heroRim = rememberMojoliVelvetRimBrush()
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .mojoliPagerElementGlide(
                         pageOffsetProvider = pageOffsetProvider,
-                        depthShift = 16.dp,
+                        depthShift = 20.dp,
                         verticalLift = 6.dp,
                         fadeStrength = 1.02f,
+                        microScale = 0.020f,
                         reduceMotion = reduceMotion
-                    ),
-                shape = RoundedCornerShape(28.dp),
+                    )
+                    .mojoliCardDepth(shape = heroShape, elevation = 12.dp),
+                shape = heroShape,
                 color = VelvetDockBg,
-                shadowElevation = 6.dp
+                border = BorderStroke(1.dp, heroRim)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(revenueHeroBrush)
+                        .mojoliVelvetSpotlight()
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -484,19 +496,22 @@ fun FinanceLedgerScreen(
         }
 
         item(key = "method_breakdown") {
+            val breakdownShape = remember { RoundedCornerShape(24.dp) }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .mojoliPagerElementGlide(
                         pageOffsetProvider = pageOffsetProvider,
-                        depthShift = 10.dp,
+                        depthShift = 12.dp,
                         verticalLift = 8.dp,
                         fadeStrength = 1.0f,
+                        microScale = 0.020f,
                         reduceMotion = reduceMotion
-                    ),
-                shape = RoundedCornerShape(24.dp),
+                    )
+                    .mojoliCardDepth(shape = breakdownShape, elevation = 6.dp),
+                shape = breakdownShape,
                 color = IvoryCard,
-                border = BorderStroke(1.dp, RoseSandBorder)
+                border = BorderStroke(1.dp, RoseSandBorder.copy(alpha = 0.88f))
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -678,12 +693,18 @@ fun FinanceLedgerScreen(
                 contentType = { "payment_card" }
             ) { item ->
                 val paymentCardKey = "payment_${item.payment.id}"
+                val itemAnimMod = if (reduceMotion) Modifier else Modifier.animateItem(
+                    fadeInSpec = tween(220),
+                    fadeOutSpec = tween(160),
+                    placementSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+                )
                 Box(
-                    modifier = Modifier.mojoliPagerElementGlide(
+                    modifier = itemAnimMod.mojoliPagerElementGlide(
                         pageOffsetProvider = pageOffsetProvider,
-                        depthShift = 5.dp,
+                        depthShift = 4.dp,
                         verticalLift = 10.dp,
                         fadeStrength = 0.96f,
+                        microScale = 0.022f,
                         reduceMotion = reduceMotion
                     )
                 ) {
@@ -793,16 +814,23 @@ private fun PaymentLedgerCard(
             boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
         )
 
+        val paymentInteraction = remember { MutableInteractionSource() }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(cardSharedMod)
+                .mojoliTactileScale(paymentInteraction, reduceMotion, pressedScale = 0.98f)
+                .mojoliCardDepth(shape = cardShape, elevation = 5.dp)
                 .clip(cardShape)
-                .clickable(onClick = onClick)
+                .clickable(
+                    interactionSource = paymentInteraction,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = onClick
+                )
                 .testTag("payment_card_${payment.id}"),
             shape = cardShape,
             color = IvoryCard,
-            border = BorderStroke(1.dp, RoseSandBorder)
+            border = BorderStroke(1.dp, RoseSandBorder.copy(alpha = 0.88f))
         ) {
             Row(
                 modifier = Modifier

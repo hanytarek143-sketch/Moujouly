@@ -2,8 +2,10 @@ package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -15,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,17 +53,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -113,52 +121,149 @@ fun Modifier.isolateHorizontalRowFromPager(): Modifier =
 
 /**
  * Single stationary studio silk backdrop shared behind all tabs and profile transitions.
- * Never scrolls, slides, or splits when navigating between pages so only UI elements glide.
+ * - The porcelain/silk base NEVER moves, splits, or shows page seams.
+ * - After switching between tabs (Today / Clients / Finance) or entering Client Profile,
+ *   the soft colored studio lights glide gracefully into each page's curated lighting
+ *   constellation via slow velvety springs read strictly inside drawBehind (0 recompositions).
+ * - Honors [reduceMotion] by holding the lights calmly in place.
  */
 @Composable
 fun MojoliAmbientStudioBackdrop(
+    activeTab: StudioTab = StudioTab.TODAY,
+    isProfileStage: Boolean = false,
+    reduceMotion: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalMojoliPalette.current
+
+    // Target normalized light coordinates (x, y) per destination so each page has its own silk aura
+    val targetOrb1X: Float
+    val targetOrb1Y: Float
+    val targetOrb2X: Float
+    val targetOrb2Y: Float
+    val targetOrb3X: Float
+    val targetOrb3Y: Float
+    val targetRoseBoost: Float
+    val targetChampagneBoost: Float
+
+    when {
+        isProfileStage -> {
+            // Soft framing halo around the morphed Client Profile Header
+            targetOrb1X = 0.50f; targetOrb1Y = 0.08f
+            targetOrb2X = 0.88f; targetOrb2Y = 0.34f
+            targetOrb3X = 0.14f; targetOrb3Y = 0.72f
+            targetRoseBoost = 0.62f; targetChampagneBoost = 0.56f
+        }
+        activeTab == StudioTab.CLIENTS -> {
+            // Editorial lookbook lighting: rose glides to upper-right, champagne drifts mid-left
+            targetOrb1X = 0.84f; targetOrb1Y = 0.11f
+            targetOrb2X = 0.14f; targetOrb2Y = 0.30f
+            targetOrb3X = 0.76f; targetOrb3Y = 0.74f
+            targetRoseBoost = 0.60f; targetChampagneBoost = 0.58f
+        }
+        activeTab == StudioTab.FINANCE -> {
+            // Warm champagne-gold atelier glow rises top-left, rose settles gracefully right-mid
+            targetOrb1X = 0.86f; targetOrb1Y = 0.44f
+            targetOrb2X = 0.22f; targetOrb2Y = 0.09f
+            targetOrb3X = 0.20f; targetOrb3Y = 0.84f
+            targetRoseBoost = 0.50f; targetChampagneBoost = 0.74f
+        }
+        else -> {
+            // Today morning light: airy rose upper-left, champagne upper-right, soft blush lower-mid
+            targetOrb1X = 0.14f; targetOrb1Y = 0.06f
+            targetOrb2X = 0.90f; targetOrb2Y = 0.20f
+            targetOrb3X = 0.24f; targetOrb3Y = 0.60f
+            targetRoseBoost = 0.58f; targetChampagneBoost = 0.64f
+        }
+    }
+
+    // Velvety slow liquid spring: continues drifting softly after page elements settle
+    val lightSpring = remember(reduceMotion) {
+        if (reduceMotion) tween<Float>(durationMillis = 1)
+        else spring<Float>(dampingRatio = 0.90f, stiffness = 46f)
+    }
+
+    val orb1XState = animateFloatAsState(targetOrb1X, lightSpring, label = "orb1_x")
+    val orb1YState = animateFloatAsState(targetOrb1Y, lightSpring, label = "orb1_y")
+    val orb2XState = animateFloatAsState(targetOrb2X, lightSpring, label = "orb2_x")
+    val orb2YState = animateFloatAsState(targetOrb2Y, lightSpring, label = "orb2_y")
+    val orb3XState = animateFloatAsState(targetOrb3X, lightSpring, label = "orb3_x")
+    val orb3YState = animateFloatAsState(targetOrb3Y, lightSpring, label = "orb3_y")
+    val roseAlphaState = animateFloatAsState(targetRoseBoost, lightSpring, label = "orb_rose_alpha")
+    val champagneAlphaState = animateFloatAsState(targetChampagneBoost, lightSpring, label = "orb_champ_alpha")
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.background)
             .drawWithCache {
-                val topLeftCenter = Offset(size.width * 0.14f, size.height * 0.06f)
-                val topLeftRadius = size.width * 0.74f
-                val topLeftBrush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.primaryContainer.copy(alpha = 0.52f),
-                        Color.Transparent
+                val r1 = size.width * 0.88f
+                val r2 = size.width * 0.74f
+                val r3 = size.width * 0.68f
+                val rBottom = size.width * 0.76f
+
+                // Pre-baked Offset.Zero radial brushes -> ZERO shader allocations during 120fps light drift!
+                val orb1Brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to palette.primaryContainer,
+                        0.48f to palette.primaryContainer.copy(alpha = 0.44f),
+                        1.0f to Color.Transparent
                     ),
-                    center = topLeftCenter,
-                    radius = topLeftRadius
+                    center = Offset.Zero,
+                    radius = r1
                 )
-                val topRightCenter = Offset(size.width * 0.90f, size.height * 0.18f)
-                val topRightRadius = size.width * 0.56f
-                val topRightBrush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.tertiaryContainer.copy(alpha = 0.62f),
-                        Color.Transparent
+                val orb2Brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to palette.tertiaryContainer,
+                        0.48f to palette.tertiaryContainer.copy(alpha = 0.40f),
+                        1.0f to Color.Transparent
                     ),
-                    center = topRightCenter,
-                    radius = topRightRadius
+                    center = Offset.Zero,
+                    radius = r2
                 )
-                val bottomGlowCenter = Offset(size.width * 0.50f, size.height * 0.96f)
-                val bottomGlowRadius = size.width * 0.68f
-                val bottomGlowBrush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.primaryContainer.copy(alpha = 0.24f),
-                        Color.Transparent
+                val orb3Brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to palette.secondaryContainer.copy(alpha = 0.50f),
+                        0.56f to palette.softSurface.copy(alpha = 0.18f),
+                        1.0f to Color.Transparent
                     ),
-                    center = bottomGlowCenter,
-                    radius = bottomGlowRadius
+                    center = Offset.Zero,
+                    radius = r3
                 )
+                val bottomCenter = Offset(size.width * 0.52f, size.height * 0.97f)
+                val bottomBrush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to palette.primaryContainer.copy(alpha = 0.28f),
+                        0.55f to palette.tertiaryContainer.copy(alpha = 0.11f),
+                        1.0f to Color.Transparent
+                    ),
+                    center = bottomCenter,
+                    radius = rBottom
+                )
+
                 onDrawBehind {
-                    drawCircle(brush = topLeftBrush, radius = topLeftRadius, center = topLeftCenter)
-                    drawCircle(brush = topRightBrush, radius = topRightRadius, center = topRightCenter)
-                    drawCircle(brush = bottomGlowBrush, radius = bottomGlowRadius, center = bottomGlowCenter)
+                    val roseAlpha = roseAlphaState.value.coerceIn(0f, 1f)
+                    val champAlpha = champagneAlphaState.value.coerceIn(0f, 1f)
+
+                    translate(
+                        left = size.width * orb1XState.value,
+                        top = size.height * orb1YState.value
+                    ) {
+                        drawCircle(brush = orb1Brush, radius = r1, center = Offset.Zero, alpha = roseAlpha)
+                    }
+                    translate(
+                        left = size.width * orb2XState.value,
+                        top = size.height * orb2YState.value
+                    ) {
+                        drawCircle(brush = orb2Brush, radius = r2, center = Offset.Zero, alpha = champAlpha)
+                    }
+                    translate(
+                        left = size.width * orb3XState.value,
+                        top = size.height * orb3YState.value
+                    ) {
+                        drawCircle(brush = orb3Brush, radius = r3, center = Offset.Zero)
+                    }
+                    drawCircle(brush = bottomBrush, radius = rBottom, center = bottomCenter)
                 }
             }
             .testTag("mojoli_fixed_studio_backdrop")
@@ -166,9 +271,105 @@ fun MojoliAmbientStudioBackdrop(
 }
 
 /**
+ * Tactile spring scale press physics for interactive cards, pills, and action orbs.
+ * Yields smoothly under touch and rebounds with crisp physical energy; disabled under Reduce Motion.
+ */
+@Composable
+fun Modifier.mojoliTactileScale(
+    interactionSource: MutableInteractionSource,
+    reduceMotion: Boolean,
+    pressedScale: Float = 0.972f
+): Modifier {
+    if (reduceMotion) return this
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.64f,
+            stiffness = 560f
+        ),
+        label = "mojoli_tactile_scale"
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+/**
+ * Soft warm theme-tinted shadow depth so ivory cards float tangibly over the stationary silk canvas.
+ */
+@Composable
+fun Modifier.mojoliCardDepth(
+    shape: Shape,
+    elevation: Dp = 7.dp
+): Modifier {
+    val palette = LocalMojoliPalette.current
+    return this.shadow(
+        elevation = elevation,
+        shape = shape,
+        ambientColor = palette.primary.copy(alpha = 0.09f),
+        spotColor = palette.dockBg.copy(alpha = 0.14f)
+    )
+}
+
+/**
+ * Editorial silk studio sheen for dark velvet hero cards (Today Spotlight, Finance Revenue, Profile Launcher).
+ */
+@Composable
+fun Modifier.mojoliVelvetSpotlight(): Modifier {
+    val palette = LocalMojoliPalette.current
+    return this.drawWithCache {
+        val topStartGlow = Offset(size.width * 0.10f, size.height * 0.08f)
+        val topStartRadius = size.width * 0.66f
+        val roseHighlight = Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to palette.primaryContainer.copy(alpha = 0.20f),
+                0.55f to palette.primary.copy(alpha = 0.08f),
+                1.0f to Color.Transparent
+            ),
+            center = topStartGlow,
+            radius = topStartRadius
+        )
+        val bottomEndGlow = Offset(size.width * 0.92f, size.height * 0.92f)
+        val bottomEndRadius = size.width * 0.56f
+        val champagneHighlight = Brush.radialGradient(
+            colorStops = arrayOf(
+                0.0f to palette.tertiaryContainer.copy(alpha = 0.18f),
+                0.55f to palette.tertiary.copy(alpha = 0.06f),
+                1.0f to Color.Transparent
+            ),
+            center = bottomEndGlow,
+            radius = bottomEndRadius
+        )
+        onDrawBehind {
+            drawCircle(brush = roseHighlight, radius = topStartRadius, center = topStartGlow)
+            drawCircle(brush = champagneHighlight, radius = bottomEndRadius, center = bottomEndGlow)
+        }
+    }
+}
+
+/**
+ * Delicate champagne-rose specular rim brush for sculpted velvet hero containers.
+ */
+@Composable
+fun rememberMojoliVelvetRimBrush(): Brush {
+    val palette = LocalMojoliPalette.current
+    return remember(palette) {
+        Brush.linearGradient(
+            colors = listOf(
+                palette.tertiaryContainer.copy(alpha = 0.42f),
+                Color.White.copy(alpha = 0.10f),
+                palette.primaryContainer.copy(alpha = 0.28f)
+            )
+        )
+    }
+}
+
+/**
  * Zero-recomposition GPU draw-phase glide for individual UI sections inside HorizontalPager.
  * Reads [pageOffsetProvider] exclusively inside [graphicsLayer] so headers, hero metrics,
- * and cards subtly separate and settle across the stationary backdrop at 120fps.
+ * and cards subtly separate, float, and settle across the stationary backdrop at 120fps.
  *
  * - Respects RTL and LTR swipe physics strictly in the natural direction of travel.
  * - Identity transform at rest (offset == 0f) so SharedTransitionLayout bounds stay exact.
@@ -180,6 +381,7 @@ fun Modifier.mojoliPagerElementGlide(
     depthShift: Dp = 12.dp,
     verticalLift: Dp = 0.dp,
     fadeStrength: Float = 1.08f,
+    microScale: Float = 0.020f,
     reduceMotion: Boolean = false
 ): Modifier {
     val directionSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
@@ -189,17 +391,24 @@ fun Modifier.mojoliPagerElementGlide(
         if (absOffset < 0.0005f) {
             translationX = 0f
             translationY = 0f
+            scaleX = 1f
+            scaleY = 1f
             alpha = 1f
             return@graphicsLayer
         }
         if (reduceMotion) {
             translationX = 0f
             translationY = 0f
+            scaleX = 1f
+            scaleY = 1f
             alpha = (1f - absOffset * 0.85f).coerceIn(0f, 1f)
         } else {
             val easedProgress = absOffset * absOffset * (3f - 2f * absOffset) // smoothstep
+            val s = 1f - (easedProgress * microScale)
             translationX = directionSign * signedOffset * depthShift.toPx()
             translationY = easedProgress * verticalLift.toPx()
+            scaleX = s
+            scaleY = s
             alpha = (1f - easedProgress * fadeStrength).coerceIn(0f, 1f)
         }
     }
@@ -426,17 +635,57 @@ fun StudioFilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = if (selected) VelvetDockBg else MaterialTheme.colorScheme.surface
-    val textColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-    val border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val palette = LocalMojoliPalette.current
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) palette.dockBg else MaterialTheme.colorScheme.surface,
+        animationSpec = tween(durationMillis = 190),
+        label = "chip_bg"
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 175),
+        label = "chip_fg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) palette.tertiaryContainer.copy(alpha = 0.34f) else MaterialTheme.colorScheme.outline,
+        animationSpec = tween(durationMillis = 180),
+        label = "chip_border"
+    )
+    val chipShape = remember { RoundedCornerShape(50) }
 
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(50),
+            .mojoliTactileScale(
+                interactionSource = interactionSource,
+                reduceMotion = false,
+                pressedScale = 0.95f
+            )
+            .then(
+                if (selected) {
+                    Modifier.shadow(
+                        elevation = 6.dp,
+                        shape = chipShape,
+                        ambientColor = palette.dockBg.copy(alpha = 0.22f),
+                        spotColor = palette.dockBg.copy(alpha = 0.28f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .clip(chipShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            ),
+        shape = chipShape,
         color = bgColor,
-        border = border
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp),

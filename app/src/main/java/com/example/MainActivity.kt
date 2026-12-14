@@ -251,8 +251,14 @@ fun RozetStudioApp(viewModel: RozetViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Single stationary silk studio backdrop: NEVER slides, splits, or shrinks across tabs/profile
-        MojoliAmbientStudioBackdrop(modifier = Modifier.fillMaxSize())
+        // Single stationary silk studio backdrop with living pastel studio lights that glide smoothly
+        // into each page's lighting constellation after switching tabs or entering Client Profile.
+        MojoliAmbientStudioBackdrop(
+            activeTab = selectedTab,
+            isProfileStage = appStage is AppStage.ClientProfile,
+            reduceMotion = reduceMotion,
+            modifier = Modifier.fillMaxSize()
+        )
 
         // Signature Bidirectional Spatial Continuity Stage:
         // 1. MainTabs <-> ClientProfile (tapped card expands into Profile Header and morphs back to its exact slot)

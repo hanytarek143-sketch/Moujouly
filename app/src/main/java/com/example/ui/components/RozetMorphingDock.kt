@@ -59,6 +59,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -134,7 +136,28 @@ fun RozetMorphingBottomBarOverlay(
         label = "menu_scrim_alpha"
     )
 
+    val haptic = LocalHapticFeedback.current
+    val palette = LocalMojoliPalette.current
+    val bottomMistBrush = remember(palette) {
+        Brush.verticalGradient(
+            colorStops = arrayOf(
+                0.0f to Color.Transparent,
+                0.52f to palette.background.copy(alpha = 0.72f),
+                1.0f to palette.background.copy(alpha = 0.96f)
+            )
+        )
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
+        // Soft bottom silk mist veil so scrolling cards dissolve gracefully behind the floating dock
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(112.dp)
+                .background(bottomMistBrush)
+        )
+
         if (scrimAlpha > 0.01f) {
             Box(
                 modifier = Modifier
@@ -194,13 +217,12 @@ fun RozetMorphingBottomBarOverlay(
                     label = "dock_alpha"
                 )
 
-                val palette = LocalMojoliPalette.current
                 val dockBorderBrush = remember(palette) {
                     Brush.linearGradient(
                         colors = listOf(
-                            palette.tertiaryContainer.copy(alpha = 0.28f),
-                            Color.White.copy(alpha = 0.08f),
-                            palette.primaryContainer.copy(alpha = 0.18f)
+                            palette.tertiaryContainer.copy(alpha = 0.36f),
+                            Color.White.copy(alpha = 0.10f),
+                            palette.primaryContainer.copy(alpha = 0.24f)
                         )
                     )
                 }
@@ -214,10 +236,10 @@ fun RozetMorphingBottomBarOverlay(
                             alpha = dockAlpha
                         }
                         .shadow(
-                            elevation = 18.dp,
+                            elevation = 20.dp,
                             shape = RoundedCornerShape(34.dp),
-                            ambientColor = VelvetDockBg.copy(alpha = 0.30f),
-                            spotColor = VelvetDockBg.copy(alpha = 0.42f)
+                            ambientColor = VelvetDockBg.copy(alpha = 0.32f),
+                            spotColor = VelvetDockBg.copy(alpha = 0.46f)
                         ),
                     shape = RoundedCornerShape(34.dp),
                     color = VelvetDockBg,
@@ -258,6 +280,7 @@ fun RozetMorphingBottomBarOverlay(
                                 isPagerDragging = isPagerDragging,
                                 reduceMotion = reduceMotion,
                                 onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (isMenuOpen) onDismissMenu()
                                     onSelectTab(tab)
                                 }
@@ -267,6 +290,7 @@ fun RozetMorphingBottomBarOverlay(
                 }
 
                 // Paired Signature Velvet-Rose Action Orb (+ -> x)
+                val orbInteraction = remember { MutableInteractionSource() }
                 val orbRotation by animateFloatAsState(
                     targetValue = if (isMenuOpen) 45f else 0f,
                     animationSpec = if (reduceMotion) tween(110) else spring(
@@ -296,24 +320,36 @@ fun RozetMorphingBottomBarOverlay(
                 Surface(
                     modifier = Modifier
                         .size(58.dp)
+                        .mojoliTactileScale(
+                            interactionSource = orbInteraction,
+                            reduceMotion = reduceMotion,
+                            pressedScale = 0.91f
+                        )
                         .graphicsLayer {
                             scaleX = orbScale
                             scaleY = orbScale
                         }
                         .shadow(
-                            elevation = 16.dp,
+                            elevation = 18.dp,
                             shape = orbShape,
-                            ambientColor = VelvetMulberry.copy(alpha = 0.42f),
-                            spotColor = VelvetMulberry.copy(alpha = 0.48f)
+                            ambientColor = VelvetMulberry.copy(alpha = 0.44f),
+                            spotColor = VelvetMulberry.copy(alpha = 0.52f)
                         )
                         .clip(orbShape)
-                        .clickable(onClick = onToggleMenu)
+                        .clickable(
+                            interactionSource = orbInteraction,
+                            indication = androidx.compose.material3.ripple(color = Color.White),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleMenu()
+                            }
+                        )
                         .testTag("quick_action_orb"),
                     shape = orbShape,
                     color = Color.Transparent,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = ChampagneGoldContainer.copy(alpha = if (isMenuOpen) 0.25f else 0.40f)
+                        color = ChampagneGoldContainer.copy(alpha = if (isMenuOpen) 0.28f else 0.48f)
                     )
                 ) {
                     val orbBgBrush = remember(palette, isMenuOpen) {
@@ -328,7 +364,8 @@ fun RozetMorphingBottomBarOverlay(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(orbBgBrush),
+                            .background(orbBgBrush)
+                            .mojoliVelvetSpotlight(),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -375,6 +412,7 @@ private fun MorphingCapsuleTab(
     } else {
         animatedTint
     }
+    val interactionSource = remember { MutableInteractionSource() }
     val horizontalPad by animateDpAsState(
         targetValue = if (selected) 16.dp else 13.dp,
         animationSpec = if (reduceMotion) tween(90) else spring(
@@ -387,9 +425,18 @@ private fun MorphingCapsuleTab(
     Box(
         modifier = Modifier
             .height(48.dp)
+            .mojoliTactileScale(
+                interactionSource = interactionSource,
+                reduceMotion = reduceMotion,
+                pressedScale = 0.94f
+            )
             .clip(RoundedCornerShape(26.dp))
             .background(capsuleBg)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = androidx.compose.material3.ripple(color = RosePetalContainer),
+                onClick = onClick
+            )
             .padding(horizontal = horizontalPad)
             .testTag(tab.testTag),
         contentAlignment = Alignment.Center
@@ -514,11 +561,18 @@ private fun FloatingMenuOptionPill(
     )
 
     if (progress > 0.02f) {
-        val translationYOffset = if (reduceMotion) 0f else (1f - progress) * (22f + staggerOrder * 12f)
+        val haptic = LocalHapticFeedback.current
+        val pillInteraction = remember { MutableInteractionSource() }
+        val translationYOffset = if (reduceMotion) 0f else (1f - progress) * (24f + staggerOrder * 12f)
         val scale = if (reduceMotion) 1f else 0.88f + (0.12f * progress)
 
         Surface(
             modifier = Modifier
+                .mojoliTactileScale(
+                    interactionSource = pillInteraction,
+                    reduceMotion = reduceMotion,
+                    pressedScale = 0.96f
+                )
                 .graphicsLayer {
                     alpha = progress.coerceIn(0f, 1f)
                     scaleX = scale
@@ -527,19 +581,27 @@ private fun FloatingMenuOptionPill(
                     transformOrigin = TransformOrigin(0.15f, 1f)
                 }
                 .shadow(
-                    elevation = if (highlighted) 16.dp else 10.dp,
+                    elevation = if (highlighted) 18.dp else 12.dp,
                     shape = RoundedCornerShape(24.dp),
-                    ambientColor = VelvetDockBg.copy(alpha = 0.22f),
-                    spotColor = VelvetDockBg.copy(alpha = 0.28f)
+                    ambientColor = VelvetDockBg.copy(alpha = 0.24f),
+                    spotColor = VelvetDockBg.copy(alpha = 0.32f)
                 )
                 .clip(RoundedCornerShape(24.dp))
-                .clickable(enabled = visible, onClick = onClick)
+                .clickable(
+                    enabled = visible,
+                    interactionSource = pillInteraction,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    }
+                )
                 .testTag(testTag),
             shape = RoundedCornerShape(24.dp),
             color = if (highlighted) VelvetDockBg else IvoryCard,
             border = BorderStroke(
                 1.dp,
-                if (highlighted) ChampagneGold.copy(alpha = 0.48f) else RoseSandBorder
+                if (highlighted) ChampagneGold.copy(alpha = 0.52f) else RoseSandBorder
             )
         ) {
             Row(

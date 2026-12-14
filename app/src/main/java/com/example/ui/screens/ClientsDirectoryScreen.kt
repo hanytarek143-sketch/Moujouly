@@ -3,9 +3,11 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,7 +73,9 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
 import com.example.ui.components.isolateHorizontalRowFromPager
+import com.example.ui.components.mojoliCardDepth
 import com.example.ui.components.mojoliPagerElementGlide
+import com.example.ui.components.mojoliTactileScale
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CoralAlertContainer
 import com.example.ui.theme.EspressoPlumInk
@@ -179,8 +183,9 @@ fun ClientsDirectoryScreen(
                     .fillMaxWidth()
                     .mojoliPagerElementGlide(
                         pageOffsetProvider = pageOffsetProvider,
-                        depthShift = 26.dp,
+                        depthShift = 34.dp,
                         fadeStrength = 1.15f,
+                        microScale = 0.014f,
                         reduceMotion = reduceMotion
                     ),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -252,11 +257,13 @@ fun ClientsDirectoryScreen(
                     .fillMaxWidth()
                     .mojoliPagerElementGlide(
                         pageOffsetProvider = pageOffsetProvider,
-                        depthShift = 18.dp,
+                        depthShift = 22.dp,
                         verticalLift = 5.dp,
                         fadeStrength = 1.10f,
+                        microScale = 0.018f,
                         reduceMotion = reduceMotion
                     )
+                    .mojoliCardDepth(shape = RoundedCornerShape(20.dp), elevation = 5.dp)
                     .testTag("clients_search_input")
             )
         }
@@ -463,12 +470,18 @@ fun ClientsDirectoryScreen(
             ) { summary ->
                 val cardKey = "client_${summary.client.id}"
                 val isDuplicateName = PersianFormatters.normalizeForSearch(summary.client.fullName) in duplicateNormalizedNames
+                val itemAnimMod = if (reduceMotion) Modifier else Modifier.animateItem(
+                    fadeInSpec = tween(220),
+                    fadeOutSpec = tween(160),
+                    placementSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+                )
                 Box(
-                    modifier = Modifier.mojoliPagerElementGlide(
+                    modifier = itemAnimMod.mojoliPagerElementGlide(
                         pageOffsetProvider = pageOffsetProvider,
-                        depthShift = 5.dp,
+                        depthShift = 4.dp,
                         verticalLift = 10.dp,
                         fadeStrength = 0.96f,
+                        microScale = 0.022f,
                         reduceMotion = reduceMotion
                     )
                 ) {
@@ -503,14 +516,22 @@ private fun LookbookPreviewTile(
             )
         )
     }
+    val tileShape = remember { RoundedCornerShape(20.dp) }
+    val tileInteraction = remember { MutableInteractionSource() }
     Surface(
         modifier = Modifier
             .width(152.dp)
             .height(118.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
+            .mojoliTactileScale(tileInteraction, reduceMotion = false, pressedScale = 0.96f)
+            .mojoliCardDepth(shape = tileShape, elevation = 6.dp)
+            .clip(tileShape)
+            .clickable(
+                interactionSource = tileInteraction,
+                indication = androidx.compose.material3.ripple(color = Color.White),
+                onClick = onClick
+            )
             .testTag("lookbook_photo_${visit.id}"),
-        shape = RoundedCornerShape(20.dp),
+        shape = tileShape,
         border = BorderStroke(1.dp, RoseSandBorder)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -587,16 +608,23 @@ private fun ClientDirectoryCard(
             boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
         )
 
+        val cardInteraction = remember { MutableInteractionSource() }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(cardSharedMod)
+                .mojoliTactileScale(cardInteraction, reduceMotion, pressedScale = 0.98f)
+                .mojoliCardDepth(shape = cardShape, elevation = 6.dp)
                 .clip(cardShape)
-                .clickable(onClick = onClick)
+                .clickable(
+                    interactionSource = cardInteraction,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = onClick
+                )
                 .testTag("client_card_${client.id}"),
             shape = cardShape,
             color = IvoryCard,
-            border = BorderStroke(1.dp, RoseSandBorder)
+            border = BorderStroke(1.dp, RoseSandBorder.copy(alpha = 0.88f))
         ) {
             Row(
                 modifier = Modifier

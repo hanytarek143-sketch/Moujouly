@@ -18,6 +18,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +97,10 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
 import com.example.ui.components.extractTechnicalChipsForVisit
+import com.example.ui.components.mojoliCardDepth
+import com.example.ui.components.mojoliTactileScale
+import com.example.ui.components.mojoliVelvetSpotlight
+import com.example.ui.components.rememberMojoliVelvetRimBrush
 import com.example.ui.theme.ChampagneGold
 import com.example.ui.theme.ChampagneGoldContainer
 import com.example.ui.theme.CoralAlert
@@ -225,13 +230,18 @@ fun ClientProfileScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val backInteraction = remember { MutableInteractionSource() }
                     Surface(
+                        modifier = Modifier
+                            .mojoliTactileScale(backInteraction, reduceMotion, pressedScale = 0.92f)
+                            .mojoliCardDepth(shape = CircleShape, elevation = 5.dp),
                         shape = CircleShape,
                         color = IvoryCard,
                         border = BorderStroke(1.dp, RoseSandBorder)
                     ) {
                         IconButton(
                             onClick = onBack,
+                            interactionSource = backInteraction,
                             modifier = Modifier.testTag("profile_back_button")
                         ) {
                             Icon(
@@ -248,12 +258,20 @@ fun ClientProfileScreen(
                         color = EspressoPlumInk
                     )
 
+                    val bookInteraction = remember { MutableInteractionSource() }
+                    val bookShape = remember { RoundedCornerShape(50) }
                     Surface(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onBookNewAppointment)
+                            .mojoliTactileScale(bookInteraction, reduceMotion, pressedScale = 0.95f)
+                            .mojoliCardDepth(shape = bookShape, elevation = 5.dp)
+                            .clip(bookShape)
+                            .clickable(
+                                interactionSource = bookInteraction,
+                                indication = androidx.compose.material3.ripple(),
+                                onClick = onBookNewAppointment
+                            )
                             .testTag("profile_book_appointment_button"),
-                        shape = RoundedCornerShape(50),
+                        shape = bookShape,
                         color = ChampagneGoldContainer,
                         border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.35f))
                     ) {
@@ -306,10 +324,11 @@ fun ClientProfileScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(heroCardMod),
+                            .then(heroCardMod)
+                            .mojoliCardDepth(shape = heroCardShape, elevation = 8.dp),
                         shape = heroCardShape,
                         color = IvoryCard,
-                        border = BorderStroke(1.dp, RoseSandBorder)
+                        border = BorderStroke(1.dp, RoseSandBorder.copy(alpha = 0.88f))
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
@@ -697,19 +716,22 @@ fun ClientProfileScreen(
                         boundsTransform = StudioMotionSpecs.sharedRibbonBoundsTransform(reduceMotion)
                     )
 
+                    val launcherRim = rememberMojoliVelvetRimBrush()
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(refCardMod)
+                            .mojoliCardDepth(shape = launcherCardShape, elevation = 12.dp)
                             .testTag("profile_prior_session_launcher"),
                         shape = launcherCardShape,
                         color = VelvetDockBg,
-                        shadowElevation = 6.dp
+                        border = BorderStroke(1.dp, launcherRim)
                     ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(launcherGradient)
+                            .mojoliVelvetSpotlight()
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {

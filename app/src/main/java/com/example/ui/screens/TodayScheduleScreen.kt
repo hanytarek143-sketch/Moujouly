@@ -5,13 +5,17 @@ import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +76,8 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -94,7 +100,11 @@ import com.example.ui.components.StatusPill
 import com.example.ui.components.StudioFilterChip
 import com.example.ui.components.VipBadge
 import com.example.ui.components.isolateHorizontalRowFromPager
+import com.example.ui.components.mojoliCardDepth
 import com.example.ui.components.mojoliPagerElementGlide
+import com.example.ui.components.mojoliTactileScale
+import com.example.ui.components.mojoliVelvetSpotlight
+import com.example.ui.components.rememberMojoliVelvetRimBrush
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberHoney
 import com.example.ui.theme.ChampagneGold
@@ -237,8 +247,9 @@ fun TodayScheduleScreen(
                 Box(
                     modifier = Modifier.mojoliPagerElementGlide(
                         pageOffsetProvider = pageOffsetProvider,
-                        depthShift = 26.dp,
+                        depthShift = 34.dp,
                         fadeStrength = 1.15f,
+                        microScale = 0.014f,
                         reduceMotion = reduceMotion
                     )
                 ) {
@@ -267,9 +278,10 @@ fun TodayScheduleScreen(
                         .fillMaxWidth()
                         .mojoliPagerElementGlide(
                             pageOffsetProvider = pageOffsetProvider,
-                            depthShift = 16.dp,
+                            depthShift = 20.dp,
                             verticalLift = 6.dp,
-                            fadeStrength = 1.05f,
+                            fadeStrength = 1.06f,
+                            microScale = 0.022f,
                             reduceMotion = reduceMotion
                         ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -426,12 +438,18 @@ fun TodayScheduleScreen(
                         contentType = { _, _ -> "appointment_card" }
                     ) { index, item ->
                         val apptCardKey = "appt_${item.appointment.id}"
+                        val itemAnimMod = if (reduceMotion) Modifier else Modifier.animateItem(
+                            fadeInSpec = tween(220),
+                            fadeOutSpec = tween(160),
+                            placementSpec = spring(dampingRatio = 0.84f, stiffness = 420f)
+                        )
                         Box(
-                            modifier = Modifier.mojoliPagerElementGlide(
+                            modifier = itemAnimMod.mojoliPagerElementGlide(
                                 pageOffsetProvider = pageOffsetProvider,
-                                depthShift = 5.dp,
+                                depthShift = 4.dp,
                                 verticalLift = 10.dp,
                                 fadeStrength = 0.96f,
+                                microScale = 0.022f,
                                 reduceMotion = reduceMotion
                             )
                         ) {
@@ -534,20 +552,45 @@ private fun StudioScheduleHeader(
                         modifier = Modifier.testTag("today_header_services_summary")
                     )
                 }
-                Text(
-                    text = dateHeaderLabel,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = EspressoPlumInk
-                )
+                AnimatedContent(
+                    targetState = dateHeaderLabel,
+                    transitionSpec = {
+                        if (reduceMotion) {
+                            fadeIn(tween(90)) togetherWith fadeOut(tween(80))
+                        } else {
+                            (slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(220))) togetherWith
+                                (slideOutVertically(tween(150)) { -it / 3 } + fadeOut(tween(140)))
+                        }
+                    },
+                    label = "today_date_header_label"
+                ) { animatedDate ->
+                    Text(
+                        text = animatedDate,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = EspressoPlumInk
+                    )
+                }
             }
 
-            // Single clean Settings entry replacing the 3 cluttered top pills
+            // Single clean Settings entry with soft elevation & tactile press
+            val settingsInteraction = remember { MutableInteractionSource() }
+            val haptic = LocalHapticFeedback.current
+            val pillShape = remember { RoundedCornerShape(50) }
             Surface(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onOpenSettings)
+                    .mojoliTactileScale(settingsInteraction, reduceMotion, pressedScale = 0.95f)
+                    .mojoliCardDepth(shape = pillShape, elevation = 5.dp)
+                    .clip(pillShape)
+                    .clickable(
+                        interactionSource = settingsInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenSettings()
+                        }
+                    )
                     .testTag("header_settings_button"),
-                shape = RoundedCornerShape(50),
+                shape = pillShape,
                 color = IvoryCard,
                 border = BorderStroke(1.dp, RoseSandBorder)
             ) {
@@ -573,13 +616,16 @@ private fun StudioScheduleHeader(
         }
 
         // Clean full-width date selector: Today, Tomorrow, and full Jalali Calendar
+        val hapticToggle = LocalHapticFeedback.current
+        val segmentedShape = remember { RoundedCornerShape(50) }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = RoundedCornerShape(50),
+                modifier = Modifier.mojoliCardDepth(shape = segmentedShape, elevation = 4.dp),
+                shape = segmentedShape,
                 color = IvoryCard,
                 border = BorderStroke(1.dp, RoseSandBorder)
             ) {
@@ -588,25 +634,41 @@ private fun StudioScheduleHeader(
                         label = "امروز",
                         selected = selectedDateKey == todayDateKey,
                         reduceMotion = reduceMotion,
-                        onClick = onSelectToday,
+                        onClick = {
+                            hapticToggle.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectToday()
+                        },
                         modifier = Modifier.testTag("day_toggle_today")
                     )
                     DayTogglePill(
                         label = "فردا",
                         selected = selectedDateKey == tomorrowKey,
                         reduceMotion = reduceMotion,
-                        onClick = { onSelectDateKey(tomorrowKey) },
+                        onClick = {
+                            hapticToggle.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectDateKey(tomorrowKey)
+                        },
                         modifier = Modifier.testTag("day_toggle_tomorrow")
                     )
                 }
             }
 
+            val calendarInteraction = remember { MutableInteractionSource() }
             Surface(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onOpenCalendar)
+                    .mojoliTactileScale(calendarInteraction, reduceMotion, pressedScale = 0.95f)
+                    .mojoliCardDepth(shape = segmentedShape, elevation = if (isCustomDate) 7.dp else 4.dp)
+                    .clip(segmentedShape)
+                    .clickable(
+                        interactionSource = calendarInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = {
+                            hapticToggle.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenCalendar()
+                        }
+                    )
                     .testTag("day_toggle_calendar"),
-                shape = RoundedCornerShape(50),
+                shape = segmentedShape,
                 color = if (isCustomDate) VelvetDockBg else IvoryCard,
                 border = BorderStroke(1.dp, if (isCustomDate) VelvetDockBg else RoseSandBorder)
             ) {
@@ -687,11 +749,12 @@ private fun EditorialSummaryCard(
     containerColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val cardShape = remember { RoundedCornerShape(22.dp) }
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(22.dp),
+        modifier = modifier.mojoliCardDepth(shape = cardShape, elevation = 6.dp),
+        shape = cardShape,
         color = containerColor,
-        border = BorderStroke(1.dp, RoseSandBorder)
+        border = BorderStroke(1.dp, RoseSandBorder.copy(alpha = 0.85f))
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -776,21 +839,30 @@ private fun HeroSpotlightAppointmentCard(
             boundsTransform = StudioMotionSpecs.sharedCardBoundsTransform(reduceMotion)
         )
 
+        val heroInteraction = remember { MutableInteractionSource() }
+        val heroRimBrush = rememberMojoliVelvetRimBrush()
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(cardSharedMod)
+                .mojoliTactileScale(heroInteraction, reduceMotion, pressedScale = 0.982f)
+                .mojoliCardDepth(shape = heroCardShape, elevation = 12.dp)
                 .clip(heroCardShape)
-                .clickable(onClick = onOpenProfile)
+                .clickable(
+                    interactionSource = heroInteraction,
+                    indication = androidx.compose.material3.ripple(color = Color.White),
+                    onClick = onOpenProfile
+                )
                 .testTag("hero_spotlight_card"),
             shape = heroCardShape,
             color = VelvetDockBg,
-            shadowElevation = 6.dp
+            border = BorderStroke(1.dp, heroRimBrush)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(heroGradient)
+                    .mojoliVelvetSpotlight()
                     .padding(18.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1091,18 +1163,25 @@ private fun AppointmentTimelineCard(
                 }
             }
 
+            val apptInteraction = remember { MutableInteractionSource() }
             Surface(
                 modifier = Modifier
                     .weight(1f)
                     .then(cardSharedMod)
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable(onClick = onOpenProfile)
+                    .mojoliTactileScale(apptInteraction, reduceMotion, pressedScale = 0.98f)
+                    .mojoliCardDepth(shape = cardShape, elevation = if (isInProgress) 9.dp else 6.dp)
+                    .clip(cardShape)
+                    .clickable(
+                        interactionSource = apptInteraction,
+                        indication = androidx.compose.material3.ripple(),
+                        onClick = onOpenProfile
+                    )
                     .testTag("appointment_card_${appt.id}"),
-                shape = RoundedCornerShape(24.dp),
-                color = if (isCompleted) IvoryCard.copy(alpha = 0.78f) else IvoryCard,
+                shape = cardShape,
+                color = if (isCompleted) IvoryCard.copy(alpha = 0.84f) else IvoryCard,
                 border = BorderStroke(
                     width = if (isInProgress) 1.5.dp else 1.dp,
-                    color = if (isInProgress) VelvetMulberry.copy(alpha = 0.50f) else RoseSandBorder
+                    color = if (isInProgress) VelvetMulberry.copy(alpha = 0.55f) else RoseSandBorder.copy(alpha = 0.88f)
                 )
             ) {
                 Column(
